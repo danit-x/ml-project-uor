@@ -26,11 +26,16 @@ LEVELS = ["Low", "Medium", "High"]
 
 CALIBRATION_METHODS = ["none", "sigmoid", "isotonic"]
 
-# Chosen with calibration_report() on the Random Forest (notebook 04 phase 4,
-# 20k sample, out-of-fold on training rows): sigmoid gave the lowest Brier score
-# and log loss with ROC-AUC unchanged. The uncalibrated forest is underconfident
-# (many correct URLs scored between 0.05 and 0.95), which sigmoid fixes.
-CALIBRATION = "sigmoid"
+# Chosen 2026-12-05 with calibration_report(..., groups=) on the Random Forest:
+# full training split, url_engineered, grouped outer AND inner folds
+# (reports/tuning/calibration_grouped.csv). Out-of-fold Brier / log loss:
+#   none 0.004424 / 0.02579, sigmoid 0.003673 / 0.01814, isotonic 0.003603 / 0.01738
+# (ROC-AUC 0.99885 / 0.99882 / 0.99884). Isotonic is lowest on both in all 5 folds,
+# so it is chosen by the rule "lowest Brier and log loss". The uncalibrated forest is
+# underconfident (many correct URLs scored between 0.05 and 0.95); both methods fix it.
+# Superseded: sigmoid, chosen on a 20k sample with ungrouped inner folds, where
+# isotonic (which needs more calibration rows) was slightly worse.
+CALIBRATION = "isotonic"
 
 
 def risk_score(model, X) -> np.ndarray:

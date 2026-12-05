@@ -122,9 +122,9 @@ def explain_predictions(model, X: pd.DataFrame, scores, top=3, contrib=None) -> 
     calibrated forest), how many features to list, and optionally precomputed
     contributions (contributions(model, X)).
     The calibrated score is explained by the uncalibrated forest's SHAP values.
-    This is an approximation: risk.calibrate() averages one sigmoid-calibrated
+    This is an approximation: risk.calibrate() averages one calibrated (risk.CALIBRATION)
     forest per CV fold, so the served score is not an exact monotonic function
-    of the explained forest's probability (full-data test rows, 2026-12-05:
+    of the explained forest's probability (full-data test rows, sigmoid, 2026-12-05:
     Spearman 0.981, 14 of 47,073 predictions flip at 0.5, 171 change band).
     The direction of each feature's push is still the forest's.
     """
