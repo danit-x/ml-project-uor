@@ -26,11 +26,16 @@ LEVELS = ["Low", "Medium", "High"]
 
 CALIBRATION_METHODS = ["none", "sigmoid", "isotonic"]
 
-# Chosen with calibration_report() on the Random Forest (notebook 04 phase 4,
-# 20k sample, out-of-fold on training rows): sigmoid gave the lowest Brier score
-# and log loss with ROC-AUC unchanged. The uncalibrated forest is underconfident
-# (many correct URLs scored between 0.05 and 0.95), which sigmoid fixes.
-CALIBRATION = "sigmoid"
+# Chosen 2026-12-05 with calibration_report(..., groups=) on the Random Forest:
+# full training split, url_engineered, grouped outer AND inner folds
+# (reports/tuning/calibration_grouped.csv). Out-of-fold Brier / log loss:
+#   none 0.004424 / 0.02579, sigmoid 0.003673 / 0.01814, isotonic 0.003603 / 0.01738
+# (ROC-AUC 0.99885 / 0.99882 / 0.99884). Isotonic is lowest on both in all 5 folds,
+# so it is chosen by the rule "lowest Brier and log loss". The uncalibrated forest is
+# underconfident (many correct URLs scored between 0.05 and 0.95); both methods fix it.
+# Superseded: sigmoid, chosen on a 20k sample with ungrouped inner folds, where
+# isotonic (which needs more calibration rows) was slightly worse.
+CALIBRATION = "isotonic"
 
 
 def risk_score(model, X) -> np.ndarray:
@@ -115,18 +120,64 @@ def score_metrics(y, scores) -> dict:
 def calibration_report(unfitted_model, X_train, y_train, methods=CALIBRATION_METHODS, groups=None):
     """Compare no calibration, sigmoid (Platt) and isotonic on training data.
 
-    Inputs: an unfitted model (e.g. forest.build()), training features/target.
+    Inputs: an unfitted model (e.g. forest.build()), training features/target,
+    and the training rows' URL group ids (approved protocol).
     Output: (table with one row per method, {method: out-of-fold scores}).
     Each method is scored out-of-fold with the shared CV folds; a calibrated
     model calibrates inside each training fold, so this is nested and the
     held-out fold is never used to fit the calibration.
+    With groups, the inner calibration folds are grouped too (see
+    _grouped_nested_scores), so no URL group crosses any split.
+    Without groups, the legacy ungrouped path (historical notebook sections).
     Keep calibration only if it lowers Brier score / log loss.
     """
-    scores, rows = {}, {}
-    for m in methods:
-        scores[m] = oof_scores(_maybe_calibrated(unfitted_model, m), X_train, y_train, groups)
-        rows[m] = score_metrics(y_train, scores[m])
+    if groups is not None:
+        scores = _grouped_nested_scores(unfitted_model, X_train, y_train, groups, methods)
+    else:
+        scores = {m: oof_scores(_maybe_calibrated(unfitted_model, m), X_train, y_train, groups)
+                  for m in methods}
+    rows = {m: score_metrics(y_train, scores[m]) for m in methods}
     return pd.DataFrame(rows).T, scores
+
+
+def _grouped_nested_scores(unfitted_model, X, y, groups, methods):
+    """Out-of-fold scores per method with grouped outer AND inner folds.
+
+    Outer: evaluate.cv_folds(X, y, groups). Inside each outer training part,
+    the inner folds are evaluate.cv_folds on those rows and their groups, which
+    is exactly how calibrate() is fitted (the served model). For each inner
+    fold one model is fitted on the inner training rows; sigmoid and isotonic
+    calibrators are then fitted on its inner validation rows, and the outer
+    held-out rows get the average of the calibrated inner models. This is what
+    CalibratedClassifierCV(cv=inner folds, ensemble=True) computes; fitting the
+    inner models once and sharing them between the two methods halves the cost.
+    'none' is the plain model fitted on the whole outer training part.
+    """
+    from sklearn.base import clone
+    from sklearn.frozen import FrozenEstimator
+
+    from .evaluate import _aligned_groups, cv_folds
+
+    y = pd.Series(np.asarray(y), index=X.index)
+    g = pd.Series(_aligned_groups(X, groups), index=X.index)
+    calib = [m for m in methods if m != "none"]
+    out = {m: np.full(len(X), np.nan) for m in methods}
+    for tr, va in cv_folds(X, y, g):
+        X_tr, y_tr, g_tr, X_va = X.iloc[tr], y.iloc[tr], g.iloc[tr], X.iloc[va]
+        if "none" in methods:
+            out["none"][va] = clone(unfitted_model).fit(X_tr, y_tr).predict_proba(X_va)[:, 1]
+        if not calib:
+            continue
+        inner = cv_folds(X_tr, y_tr, g_tr)
+        sums = {m: np.zeros(len(va)) for m in calib}
+        for itr, iva in inner:
+            fitted = FrozenEstimator(clone(unfitted_model).fit(X_tr.iloc[itr], y_tr.iloc[itr]))
+            for m in calib:
+                cal = CalibratedClassifierCV(fitted, method=m).fit(X_tr.iloc[iva], y_tr.iloc[iva])
+                sums[m] += cal.predict_proba(X_va)[:, 1]
+        for m in calib:
+            out[m][va] = sums[m] / len(inner)
+    return out
 
 
 def plot_calibration(y, scores: dict, filename=None, n_bins=10, title="Calibration curve"):

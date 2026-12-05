@@ -5,8 +5,10 @@ and a random subset of features at every split. Averaging many decorrelated
 trees lowers the variance of a single tree, and the averaged leaf frequencies
 give the phishing probability used as the risk score (section 4.11).
 
-Hyperparameters in build() were chosen with tune() (RandomizedSearchCV on the
-training set only, shared CV folds); see notebook 04 for the search results.
+Hyperparameters in build() (BEST_PARAMS) were chosen by the bounded grouped grid
+search of tune_models.py part "rf_subset" (training rows only, grouped CV folds);
+see reports/tuning/rf_subset_search.csv and notebook 04 Part A. tune() below is
+the earlier randomized search, kept for the notebook 04 history phases.
 """
 import time
 
