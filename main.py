@@ -351,8 +351,10 @@ def risk_and_explain(df, cols, forest_model, sample=None, n_rows=500, groups=Non
 
     The served risk score comes from the forest calibrated on training rows only
     (risk.calibrate, method risk.CALIBRATION). Explanations are SHAP values of
-    the uncalibrated forest; the calibration is monotonic, so it keeps the same
-    feature directions. Only the first n_rows test URLs are explained (SHAP is
+    the uncalibrated forest trained on the full training split. The served score
+    averages one calibrated forest (risk.CALIBRATION) per CV fold, so it is close to, but not
+    exactly, a monotonic function of that forest's probability (see
+    explain.explain_predictions). Only the first n_rows test URLs are explained (SHAP is
     about 30 s per 1,000 rows), which also keeps the output CSV small.
 
     Writes: <prefix>shap_importance.csv, <prefix>risk_scores.csv (one row per
