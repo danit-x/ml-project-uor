@@ -1,0 +1,5 @@
+key,train_keys,test_keys,shared_keys,seen_test_rows,test_rows,missing_train,missing_test
+official_url_group,185424,46355,0,0,47073,0,0
+lowercase_entire_url_group,185424,46355,0,0,47073,0,0
+exact_hostname,176613,44756,1292,3070,47073,0,0
+strip_one_www,175865,44591,1362,3208,47073,0,0
