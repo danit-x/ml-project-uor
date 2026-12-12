@@ -1,0 +1,86 @@
+# Final analysis (proposal 4.14)
+
+Owner: Thanthrige D.P. Numbers come from the committed full-data reports of 2026-12-05 (`reports/*.csv`).
+**The SVM figures are provisional** until the grouped-CV retune is merged and `python main.py` is run again;
+sections that depend on it are marked _(pending)_.
+
+## 1. Model comparison
+
+Primary feature set `url_engineered` (23 URL-only features), 188,297 training and 47,073 test rows, group-aware
+split (`reports/official_comparison.csv`, `reports/results.csv`).
+
+| Model | CV F1 | Test precision | Test recall | Test F1 | ROC-AUC | FP / FN | Brier |
+|---|---|---|---|---|---|---|---|
+| Logistic Regression | 0.9967 | 0.9999 | 0.9946 | 0.9973 | 0.9985 | 2 / 108 | 0.0022 |
+| Random Forest | 0.9950 | 0.9963 | 0.9938 | 0.9950 | 0.9988 | 75 / 125 | 0.0044 |
+| Decision Tree | 0.9905 | 0.9933 | 0.9902 | 0.9917 | 0.9920 | 135 / 197 | 0.0070 |
+| SVM _(pending)_ | | 0.9870 | 0.9807 | 0.9838 | 0.9958 | 259 / 389 | 0.0117 |
+| Format rule (no learning) | 0.9948 | 1.0000 | 0.9896 | 0.9948 | 0.9948 | 0 / 209 | |
+
+- Logistic Regression has the highest test F1 and the fewest false alarms. Random Forest has the highest ROC-AUC
+  and serves the risk score, because its probabilities are explainable with exact SHAP values.
+- The Decision Tree is the weakest official model and the easiest to inspect.
+
+## 2. Effect of feature engineering
+
+| Model | Test F1 `url_base` (20) | Test F1 `url_engineered` (23) |
+|---|---|---|
+| Logistic Regression | 0.9974 | 0.9973 |
+| Random Forest | 0.9949 | 0.9950 |
+| Decision Tree | 0.9918 | 0.9917 |
+
+The engineered features give no measurable improvement. `url_engineered` stays primary because it was chosen as
+primary before the results were seen.
+
+## 3. What the scores mean
+
+Every legitimate URL in PhiUSIIL is a bare `https://www.<domain>` homepage; about 1 % of phishing URLs are
+(`reports/format_baseline.csv`). The fixed rule "not such a homepage, so phishing" reaches test F1 0.9948.
+Random Forest and the Decision Tree do not clearly beat it, and Logistic Regression beats it by 0.0025.
+
+On the 27,178 held-out bare homepages, where the format cue is absent (`reports/format_controlled.csv`):
+
+| Model | Phishing found (of 209) | False alarms (of 26,969) |
+|---|---|---|
+| Format rule | 0 | 0 |
+| Logistic Regression | 102 | 2 |
+| Decision Tree | 106 | 135 |
+| Random Forest | 104 | 75 |
+
+The models learn some signal beyond the format, but miss about half of these harder cases.
+
+The `extended` set (with `IsHTTPS` and page content) reaches F1 0.999 or higher. We read this as collection bias,
+not as a better detector.
+
+## 4. Risk score and explanations
+
+- The served score is the isotonic-calibrated Random Forest, fitted on training rows with grouped folds.
+  Test Brier score 0.00372 (`reports/main_full_run_2026-12-05.log`).
+- Test rows (`reports/risk_bands.csv`):
+
+| Band | URLs | Share | Phishing rate |
+|---|---|---|---|
+| Low (< 0.30) | 26,983 | 57.3 % | 0.44 % |
+| Medium (0.30 to 0.70) | 121 | 0.3 % | 51.2 % |
+| High (0.70 and above) | 19,969 | 42.4 % | 99.77 % |
+
+- 118 phishing URLs are in Low and 45 legitimate URLs are in High. "Low" means low estimated risk, not "safe".
+- SHAP ranks URL character composition first (`LetterRatioInURL`, `SpacialCharRatioInURL`,
+  `NoOfOtherSpecialCharsInURL`, `DomainLength`; `reports/shap_importance.csv`). These features describe whether a
+  URL looks like a bare homepage, which agrees with section 3.
+
+## 5. Limitations
+
+- Collection bias (section 3) is the main limitation. No claim of real-world accuracy is made.
+- One dataset from one collection period.
+- URLs are grouped by near-duplicate, not by domain, so a domain can appear in both train and test.
+- Random Forest was tuned on a 50,000-row training subset.
+- Logistic Regression's `C` = 1000 is at the edge of the searched range.
+- The calibrated score is explained by the uncalibrated forest's SHAP values, which is an approximation.
+- The demo scores only held-out dataset URLs: some inputs come from the dataset authors' feature extractor.
+
+## 6. Future work
+
+1. Evaluate the frozen models on an independently collected dataset with legitimate deep links.
+2. Reproduce the feature extractor so that new URLs can be scored.
+3. Use domain-grouped splitting.
