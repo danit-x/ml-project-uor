@@ -21,9 +21,10 @@ Protocol (group decisions of 2026-11-24):
    training rows and evaluated once on the held-out rows, written to
    reports/results.csv with a Brier score and a protocol column:
    "official" = the three main models on url_engineered, "secondary" = the
-   three main models on url_base / extended, "provisional" = SVM (its C was
-   tuned with the earlier ungrouped CV on a 2,000-row sample, so it is
-   reported separately, never in the official comparison).
+   three main models on url_base / extended, "provisional" = SVM (its C = 100
+   comes from grouped training CV in member4_evaluation.py, but main.py runs
+   grouped CV for the three main models only, so the SVM is reported
+   separately, never in the official comparison).
    reports/official_comparison.csv joins the official rows' grouped CV and
    test metrics. reports/format_baseline.csv scores the fixed rule
    "not a bare https://www homepage -> phishing" (data.bare_homepage_mask) on
@@ -44,7 +45,7 @@ import pandas as pd
 from sklearn.pipeline import make_pipeline
 
 from src import config, data, evaluate, features, risk
-from src.models import MODELS, forest
+from src.models import MODELS, forest, svm
 
 # Kept for notebook 04, which imports these names. The single source of the
 # exclusion is now features.EXCLUDED_FEATURES (URLSimilarityIndex, label proxy).
@@ -162,8 +163,8 @@ def run(data_path=None, sample=None, save_models=True, explain_rows=500, cv=True
     print(official.round(4).to_string(index=False))
     svm_rows = table.loc[table["protocol"] == "provisional"]
     if len(svm_rows):
-        print("\nSVM (PROVISIONAL, not part of the official comparison: C from the earlier "
-              "ungrouped 2,000-row tuning):")
+        print(f"\nSVM (reported separately, not part of the official comparison: C = {svm.BEST_C} "
+              "from grouped training CV in member4_evaluation.py):")
         print(svm_rows[["feature_set", "model", "accuracy", "precision", "recall", "f1", "roc_auc"]]
               .round(4).to_string(index=False))
 
@@ -211,6 +212,7 @@ def _write_manifest(sample, n_train, n_test, feature_sets, calibration=None):
         "tree": {"max_depth": tree.BEST_MAX_DEPTH, "min_samples_leaf": tree.BEST_MIN_SAMPLES_LEAF,
                  "class_weight": tree.BEST_CLASS_WEIGHT},
         "forest": forest.BEST_PARAMS,
+        "svm": {"C": svm.BEST_C, "class_weight": svm.BEST_CLASS_WEIGHT},
         "calibration": calibration,
     }
     config.MODELS_DIR.mkdir(parents=True, exist_ok=True)
