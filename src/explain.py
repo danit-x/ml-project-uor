@@ -69,38 +69,44 @@ def rank_importance(columns, values, name) -> pd.DataFrame:
 
 # ---------------------------------------------------------------- linear models
 
-def _linear_parts(pipeline):
-    """(scaler, coefficients) of a fitted scaler + linear-model pipeline.
+def _linear_parts(model):
+    """[(scaler, coefficients), ...] of a fitted linear model, one pair per fold model.
 
-    Handles LogisticRegression (coef_) and a CalibratedClassifierCV around a
-    LinearSVC (coefficients averaged over its CV fold models, as in svm.py).
+    Handles the project's two layouts: a scaler + LogisticRegression pipeline
+    (one pair), and svm.build()'s CalibratedClassifierCV around a
+    scaler + LinearSVC pipeline (one pair per calibration fold, each with the
+    scaler fitted on that fold).
     """
-    scaler, final = pipeline[:-1], pipeline[-1]
-    if hasattr(final, "coef_"):
-        coef = final.coef_
-    elif hasattr(final, "calibrated_classifiers_"):
-        coef = np.mean([c.estimator.coef_ for c in final.calibrated_classifiers_], axis=0)
+    if hasattr(model, "calibrated_classifiers_"):
+        pipelines = [c.estimator for c in model.calibrated_classifiers_]
     else:
-        raise TypeError(f"{type(final).__name__} has no linear coefficients")
-    return scaler, np.ravel(coef)
+        pipelines = [model]
+    parts = []
+    for pipe in pipelines:
+        final = pipe[-1] if hasattr(pipe, "steps") else pipe
+        if not hasattr(pipe, "steps") or not hasattr(final, "coef_"):
+            raise TypeError(f"{type(final).__name__} has no scaler + linear coefficients")
+        parts.append((pipe[:-1], np.ravel(final.coef_)))
+    return parts
 
 
-def linear_contributions(pipeline, X: pd.DataFrame) -> pd.DataFrame:
-    """Per-row, per-feature contribution to the decision score of a linear pipeline.
+def linear_contributions(model, X: pd.DataFrame) -> pd.DataFrame:
+    """Per-row, per-feature contribution to the decision score of a linear model.
 
-    contribution = coefficient x standardised value. Positive pushes towards
-    phishing. Rows and columns match X.
+    contribution = coefficient x standardised value, averaged over the fold
+    models. Positive pushes towards phishing. Rows and columns match X. For the
+    calibrated SVM this explains the mean LinearSVC margin, not the sigmoid
+    calibrated probability.
     """
-    scaler, coef = _linear_parts(pipeline)
-    z = scaler.transform(X)
-    return pd.DataFrame(z * coef, index=X.index, columns=X.columns)
+    values = np.mean([scaler.transform(X) * coef for scaler, coef in _linear_parts(model)], axis=0)
+    return pd.DataFrame(values, index=X.index, columns=X.columns)
 
 
-def linear_importance(pipeline, X_sample: pd.DataFrame) -> pd.DataFrame:
+def linear_importance(model, X_sample: pd.DataFrame) -> pd.DataFrame:
     """Features ranked by mean absolute contribution (the linear-model counterpart of global_importance)."""
-    contrib = linear_contributions(pipeline, X_sample)
+    contrib = linear_contributions(model, X_sample)
     table = rank_importance(X_sample.columns, contrib.values, "mean_abs_contribution")
-    _, coef = _linear_parts(pipeline)
+    coef = np.mean([c for _, c in _linear_parts(model)], axis=0)
     table["coefficient"] = table["feature"].map(dict(zip(X_sample.columns, coef)))
     return table
 
