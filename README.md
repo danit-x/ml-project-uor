@@ -370,7 +370,7 @@ Run these from the repository root with the virtual environment activated.
    → `reports/results.csv` (with a `protocol` column) and `reports/official_comparison.csv`.
 5. Scores the fixed format rule on the same folds and test rows (`reports/format_baseline.csv`) and splits the
    held-out results by URL format (`reports/format_controlled.csv`).
-6. Calibrates the Random Forest on training rows (grouped folds, sigmoid) → `reports/risk_bands.csv`, SHAP for the
+6. Calibrates the Random Forest on training rows (grouped folds, isotonic) → `reports/risk_bands.csv`, SHAP for the
    first `--explain-rows` test URLs → `reports/shap_importance.csv`, `reports/risk_scores.csv`; saves the models and
    `saved_models/manifest.json` for `demo.py`.
 
@@ -628,10 +628,9 @@ Current as of 2026-11-24 (progress evaluation). The superseded list of 2026-11-1
 - **Decision Tree size.** The frozen tree (depth 20, about 1,300 leaves) cannot be read leaf by leaf; it is explained
   by its top levels and importances. A readable depth-4 tree loses about 0.17 F1.
 - **SVM is provisional** (C from the earlier ungrouped 2,000-row tuning, not retuned with grouped CV).
-- **Calibration check.** The served model, `risk.calibrate()`, uses the grouped folds. The method choice (sigmoid)
-  was re-checked only on a 20,000-row development sample, and the nested comparison in `risk.calibration_report()`
-  calibrates inside each grouped outer fold with the legacy **ungrouped** inner splitter. On the held-out rows, 108
-  phishing URLs fall in the Low band and 61 legitimate URLs in High (`reports/risk_bands.csv`).
+- **Calibration (updated 2026-12-05).** The served model, `risk.calibrate()`, is isotonic with grouped folds. Isotonic was chosen on the full training split with grouped outer and inner folds (out-of-fold Brier / log loss: none 0.004424 / 0.02579, sigmoid 0.003673 / 0.01814, isotonic 0.003603 / 0.01738; `reports/tuning/calibration_grouped.csv`). It replaced sigmoid on 2026-12-05.
+  On the held-out rows the Brier score is 0.00372; 118 phishing URLs fall in the Low band and 45 legitimate URLs in
+  High (`reports/risk_bands.csv`).
 - **Domain-level grouping deferred.** Near-duplicate URLs are grouped, but URLs from the same domain can still be on
   both sides of the split (about 4 % of test URLs on an earlier 20k-sample check); deferred, not rejected.
 - **Demo scope.** `demo.py` scores only held-out PhiUSIIL test URLs: several inputs (`TLDLegitimateProb`,
@@ -684,7 +683,7 @@ as Danith Thanthrige.
 | Random Forest tuned (RandomizedSearchCV, 20 candidates) | Thanthrige D.P | `src/models/forest.py`, nb04 phase 1; commit `dc5e34a`, merged in PR #1 (`7242dc4`) | Superseded by the phase 3 re-tune below |
 | Random Forest leakage check: single-feature AUC, class-constant features, ablation, domain overlap | Thanthrige D.P | nb04 phase 2, `reports/figures/rf_single_feature_auc.png`; commit `87e91ca`, merged in PR #1 (`7242dc4`) | 20k sample; `IsHTTPS`, page features and domain split still undecided |
 | Random Forest re-tuned without `URLSimilarityIndex`: 500 trees, depth 20, leaf 1, sqrt (CV F1 0.99956; URL-only 0.99576) | Thanthrige D.P | `src/models/forest.py`, nb04 phase 3; commit `2569c27`, PR #4 (`c372c82`) | 20k sample; re-check on the full training set after the feature freeze |
-| Risk score calibration and bands: sigmoid chosen out-of-fold (Brier 0.00131 to 0.00043); 0.30 / 0.70 bands checked with `band_table()` | Thanthrige D.P | `src/risk.py`, nb04 phase 4, `reports/figures/rf_calibration_curve.png`; commits `752c23d`, `b90a58c`, PR #4 | 20k sample; bands and the calibration trade-off need group confirmation |
+| Risk score calibration and bands: sigmoid chosen out-of-fold (Brier 0.00131 to 0.00043); 0.30 / 0.70 bands checked with `band_table()` | Thanthrige D.P | `src/risk.py`, nb04 phase 4, `reports/figures/rf_calibration_curve.png`; commits `752c23d`, `b90a58c`, PR #4 | Superseded 2026-12-05: isotonic on the full training split (`reports/tuning/calibration_grouped.csv`) |
 | Explainability: SHAP global and single-URL explanations for RF, coefficient contributions for LR | Thanthrige D.P | `src/explain.py`, nb04 phase 5, `reports/figures/rf_shap_summary.png`; commits `bd3e196`, `b90a58c`, PR #4 | 20k sample; LR view waits for LR re-tune; DT and SVM not shown yet |
 | Risk scoring and SHAP connected to `main.py` (`risk_and_explain()`, Brier column, `--explain-rows`) | Thanthrige D.P | `main.py`, commit `2569c27`, PR #4 | Only checked with `--sample 20000` |
 
@@ -737,7 +736,7 @@ measured fact, not a vote. **Deferred** rows stay open.
 | Decision | Options under discussion | Affects | Status |
 |---|---|---|---|
 | `URLSimilarityIndex` | keep / drop in `select_features()` / report both | everyone's results | **Group decision 2026-11-19: drop.** Applied in `main.DROPPED_FEATURES` for both feature sets. |
-| Risk bands and calibration | keep the Low / Medium / High bands (0.30 / 0.70; not in proposal 4.11) or report the score only; sigmoid-calibrated score (better Brier score, 4 phishing URLs in Low on the 20k sample) or raw score (no phishing in Low) | risk score, demo | **Project-owner decision 2026-11-24, group confirmation pending:** keep the sigmoid-calibrated score and the 0.30 / 0.70 bands. Sigmoid was re-checked on a 20,000-row development sample (outer folds grouped; the internal calibration CV folds of that check were ungrouped). Disclose that 108 held-out phishing URLs fall in Low and 61 legitimate URLs in High (`reports/risk_bands.csv`) |
+| Risk bands and calibration | keep the Low / Medium / High bands (0.30 / 0.70; not in proposal 4.11) or report the score only; sigmoid-calibrated score (better Brier score, 4 phishing URLs in Low on the 20k sample) or raw score (no phishing in Low) | risk score, demo | **Updated 2026-12-05:** isotonic replaces sigmoid (PR #9); the 0.30 / 0.70 bands are unchanged. Disclose that 118 held-out phishing URLs fall in Low and 45 legitimate URLs in High (`reports/risk_bands.csv`) |
 | Near-duplicate URLs | (a) keep as now; (b) normalise only safe cases and deduplicate; (c) group-aware split; (d) drop only the conflicting pair (details in nb01 §4) | `clean()` or `split()`, everyone's data | **Group decision 2026-11-24: (c)** group-aware split and CV with the agreed normalization; conflicting groups kept |
 | Domain-grouped splitting | keep the URL-group split / split grouped by domain | `split()`, everyone's data | **Deferred for this progress evaluation, not permanently rejected.** The current split groups near-duplicate URLs (group decision above); domain-level grouping is to be revisited for the final report |
 | `IsHTTPS` | keep / drop / keep and also report a URL-only result | everyone's results | **Group decision 2026-11-24:** out of the primary URL-only sets; only in `extended` |
