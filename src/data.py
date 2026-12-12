@@ -65,12 +65,14 @@ def clean(df: pd.DataFrame) -> pd.DataFrame:
 
     Steps (the notebook 01 reports the evidence behind each one):
     1. Drop fully identical rows.
-    2. Drop repeated URLs, keeping the first occurrence in file order. This is
-       deterministic, and it stops the same URL from landing in both train and
-       test. Note: in PhiUSIIL each of the 425 repeated URLs appears twice with
-       the same label but with different feature values (for example
+    2. Drop rows with a missing target. This runs before step 3 so that, when
+       the first copy of a repeated URL has no label but a later copy does,
+       the labelled copy is kept instead of the URL being lost.
+    3. Drop repeated URLs, keeping the first remaining occurrence in file order.
+       This is deterministic, and it stops the same URL from landing in both
+       train and test. Note: in PhiUSIIL each of the 425 repeated URLs appears
+       twice with the same label but with different feature values (for example
        URLLength), so "keep first" is a convention, not a merge of identical rows.
-    3. Drop rows with a missing target.
     4. Validate that the remaining target values are only 0 and 1 (check_target).
 
     Near-duplicate URLs (same url_group_key(): scheme, "www.", hostname case,
@@ -83,9 +85,10 @@ def clean(df: pd.DataFrame) -> pd.DataFrame:
     data); put imputers in the model pipelines instead.
     """
     out = df.drop_duplicates()
+    # Before the URL dedup, so an unlabelled first copy cannot displace a labelled one.
+    out = out.dropna(subset=[config.TARGET])
     # The same URL in both train and test inflates the scores, so keep one copy.
     out = out.drop_duplicates(subset=["URL"], keep="first")
-    out = out.dropna(subset=[config.TARGET])
     check_target(out)
     return out.reset_index(drop=True)
 
