@@ -1,8 +1,10 @@
 # Final analysis (proposal 4.14)
 
-Owner: Thanthrige D.P. Numbers come from the committed full-data reports of 2026-12-05 (`reports/*.csv`).
-**The SVM figures are provisional** until the grouped-CV retune is merged and `python main.py` is run again;
-sections that depend on it are marked _(pending)_.
+Owner: Thanthrige D.P. Numbers come from the committed full-data reports of 2026-12-12 (`reports/*.csv`,
+`reports/main_full_run_2026-12-12.log`), produced by `python main.py` after the grouped SVM retune (PR #11) was merged.
+The SVM is reported next to the three official models but is not part of the official comparison: its C = 100 was
+chosen by grouped training CV in `member4_evaluation.py` (`reports/member4/svm_tuning_summary.csv`), while
+`main.py` runs its own grouped CV for LR, DT and RF only.
 
 ## 1. Model comparison
 
@@ -14,12 +16,18 @@ split (`reports/official_comparison.csv`, `reports/results.csv`).
 | Logistic Regression | 0.9967 | 0.9999 | 0.9946 | 0.9973 | 0.9985 | 2 / 108 | 0.0022 |
 | Random Forest | 0.9950 | 0.9963 | 0.9938 | 0.9950 | 0.9988 | 75 / 125 | 0.0044 |
 | Decision Tree | 0.9905 | 0.9933 | 0.9902 | 0.9917 | 0.9920 | 135 / 197 | 0.0070 |
-| SVM _(pending)_ | | 0.9870 | 0.9807 | 0.9838 | 0.9958 | 259 / 389 | 0.0117 |
+| SVM (C = 100, supplementary) | 0.9970\* | 0.9996 | 0.9925 | 0.9961 | 0.9983 | 7 / 150 | 0.0029 |
 | Format rule (no learning) | 0.9948 | 1.0000 | 0.9896 | 0.9948 | 0.9948 | 0 / 209 | |
 
 - Logistic Regression has the highest test F1 and the fewest false alarms. Random Forest has the highest ROC-AUC
   and serves the risk score, because its probabilities are explainable with exact SHAP values.
 - The Decision Tree is the weakest official model and the easiest to inspect.
+- After the grouped retune (C 0.1 to 100) the SVM moves from F1 0.9838 to 0.9961, between Logistic Regression and
+  Random Forest. Both linear models (LR and SVM) are near the top, which fits section 3: a mostly linear format cue
+  separates the classes.
+
+\* SVM CV F1 is the mean over five grouped training folds from `reports/member4/svm_tuning_summary.csv`
+(same grouped folds rule, computed by `member4_evaluation.py`, not by `main.py`).
 
 ## 2. Effect of feature engineering
 
@@ -28,8 +36,9 @@ split (`reports/official_comparison.csv`, `reports/results.csv`).
 | Logistic Regression | 0.9974 | 0.9973 |
 | Random Forest | 0.9949 | 0.9950 |
 | Decision Tree | 0.9918 | 0.9917 |
+| SVM (supplementary) | 0.9973 | 0.9961 |
 
-The engineered features give no measurable improvement. `url_engineered` stays primary because it was chosen as
+The engineered features give no measurable improvement; for the SVM the engineered set is slightly worse. `url_engineered` stays primary because it was chosen as
 primary before the results were seen.
 
 ## 3. What the scores mean
@@ -55,7 +64,7 @@ not as a better detector.
 ## 4. Risk score and explanations
 
 - The served score is the isotonic-calibrated Random Forest, fitted on training rows with grouped folds.
-  Test Brier score 0.00372 (`reports/main_full_run_2026-12-05.log`).
+  Test Brier score 0.00372 (`reports/main_full_run_2026-12-12.log`).
 - Test rows (`reports/risk_bands.csv`):
 
 | Band | URLs | Share | Phishing rate |
