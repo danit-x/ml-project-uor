@@ -89,7 +89,10 @@ def main(url=None, n=3, top=3):
     print(f"Models from main.py run of {manifest['written']} ({run}); "
           f"{manifest['n_test_rows']:,} held-out test URLs; feature set {PRIMARY}.")
     print(f"Bands: Low < {risk.LOW_MAX} <= Medium < {risk.HIGH_MIN} <= High "
-          f"(calibration: {risk.CALIBRATION}, fitted on training rows only).")
+          f"(calibration: {calibrated.method}, fitted on training rows only).")
+    if manifest.get("calibration") not in (None, calibrated.method):
+        print(f"WARNING: manifest.json records {manifest['calibration']} calibration but the loaded model "
+              f"uses {calibrated.method}; rerun `python main.py`.")
     df, test_idx = test_rows(manifest)
     cols = manifest["feature_sets"][PRIMARY]
     if url is not None:
