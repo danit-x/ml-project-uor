@@ -182,7 +182,9 @@ def run(data_path=None, sample=None, save_models=True, explain_rows=500, cv=True
     print(controlled.round(4).to_string(index=False))
 
     if save_models:
-        _write_manifest(sample, len(train_idx), len(test_idx), feature_sets)
+        # The calibrated forest is only refitted when explain_rows > 0 (risk_and_explain).
+        _write_manifest(sample, len(train_idx), len(test_idx), feature_sets,
+                        calibration=risk.CALIBRATION if explain_rows else None)
 
     if explain_rows:
         primary = features.PRIMARY_FEATURE_SET
@@ -194,7 +196,7 @@ def run(data_path=None, sample=None, save_models=True, explain_rows=500, cv=True
 MANIFEST = "manifest.json"
 
 
-def _write_manifest(sample, n_train, n_test, feature_sets):
+def _write_manifest(sample, n_train, n_test, feature_sets, calibration=None):
     """Record which run produced saved_models/ (demo.py refuses a mismatched dataset)."""
     import json
     from datetime import datetime
@@ -209,6 +211,7 @@ def _write_manifest(sample, n_train, n_test, feature_sets):
         "tree": {"max_depth": tree.BEST_MAX_DEPTH, "min_samples_leaf": tree.BEST_MIN_SAMPLES_LEAF,
                  "class_weight": tree.BEST_CLASS_WEIGHT},
         "forest": forest.BEST_PARAMS,
+        "calibration": calibration,
     }
     config.MODELS_DIR.mkdir(parents=True, exist_ok=True)
     (config.MODELS_DIR / MANIFEST).write_text(json.dumps(info, indent=2, default=str))

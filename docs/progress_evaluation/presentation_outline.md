@@ -83,14 +83,11 @@ On the 27,178 held-out bare-homepage URLs, where the format cue is absent (26,96
 Message: the high scores mostly measure the dataset's collection format; we do **not** claim real-world
 generalisation. Future work: evaluate the frozen models on an independently collected dataset.
 
-**10. Risk score.** Sigmoid-calibrated RF probability (grouped folds, training rows only); bands 0.30 / 0.70.
-Caveat: sigmoid was re-checked on a 20,000-row development sample only, and the internal calibration CV folds of that
-check were ungrouped.
-On the held-out rows the calibrated score has Brier 0.0038 (`reports/main_full_run_2026-11-24.log`); Low holds 57 % of URLs (0.4 % phishing), Medium 0.2 % (40 % phishing), High 43 % (99.7 % phishing) (`reports/risk_bands.csv`).
-**Say explicitly: 108 of the 20,104 held-out phishing URLs fall in the Low band** (and 61 legitimate URLs in High).
-"Low" means low estimated risk, not "safe". (Not the same thing as LR's 108 false negatives: one is a calibrated-forest band count,
-the other a Logistic Regression error count. The numbers are equal by coincidence and the two sets only partly
-overlap (`docs/progress_evaluation/build/check_low_band.py`). Do not describe the Low-band URLs' format; it is not part of the reported results.)
+**10. Risk score.** Isotonic-calibrated RF probability (grouped folds, training rows only); bands 0.30 / 0.70.
+_Updated 2026-12-05 (the 2026-11-24 version used sigmoid)._ Isotonic was chosen on the full training split with grouped outer and inner folds (out-of-fold Brier / log loss: none 0.004424 / 0.02579, sigmoid 0.003673 / 0.01814, isotonic 0.003603 / 0.01738; `reports/tuning/calibration_grouped.csv`). It replaced sigmoid on 2026-12-05.
+On the held-out rows the calibrated score has Brier 0.0037 (`reports/main_full_run_2026-12-05.log`); Low holds 57.3 % of URLs (0.4 % phishing), Medium 0.3 % (51 % phishing), High 42.4 % (99.8 % phishing) (`reports/risk_bands.csv`).
+**Say explicitly: 118 of the 20,104 held-out phishing URLs fall in the Low band** (and 45 legitimate URLs in High).
+"Low" means low estimated risk, not "safe".
 
 **11. Demo.** `python demo.py` → three held-out URLs (clear phishing, clear legitimate, most uncertain): score, band,
 prediction, true label, bare-homepage flag, top-3 SHAP contributions. `python demo.py --url "<test URL>"` for one
@@ -140,10 +137,9 @@ Future work: evaluation on an independently collected dataset. Contribution tabl
 11. **Is the feature selection leak-free?** The redundancy filter uses no labels and is refitted inside each CV fold
     (`FeatureSetSelector`); on the full training data every fold chose the same columns as the training-rows filter.
 12. **How is the risk score calibrated without touching the test set?** The served model is
-    `CalibratedClassifierCV` fitted on training rows only, with the grouped training folds. The method (sigmoid:
-    lowest out-of-fold Brier score and log loss) was re-checked on a 20,000-row development sample; in that check the
-    outer folds were grouped but the internal calibration CV folds were ungrouped, and it was not repeated on the full
-    training split. We disclose both.
+    `CalibratedClassifierCV` (isotonic) fitted on training rows only, with the grouped training folds. The method had
+    the lowest out-of-fold Brier score and log loss on the full training split, with grouped outer and inner folds
+    (`reports/tuning/calibration_grouped.csv`).
 13. **Why can't the demo score any URL?** Several inputs (e.g. `TLDLegitimateProb`, `URLCharProb`) were computed by
     the dataset authors' extractor and are not reproduced in this project; scoring other URLs would be an
     unsupported claim.
@@ -157,12 +153,9 @@ Future work: evaluation on an independently collected dataset. Contribution tabl
 16. **What would you do next?** Evaluate the frozen models on an independently collected dataset (legitimate deep
     links, phishing from another source and period): PhiUSIIL itself has no legitimate non-homepage URLs, so the
     bias cannot be tested inside it. Also the SVM retune and the final analysis.
-17. **Why use risk bands if 108 phishing URLs land in Low?** We disclose it: 108 of 20,104 held-out phishing URLs
-    (0.5 %) are Low, and 61 legitimate URLs are High. These 108 are not the same measurement as LR's 108 false negatives
-    (calibrated forest band vs LR errors); the counts match by coincidence and the sets only partly overlap. We make
-    no claim about their URL format in the reported results. The bands
-    communicate estimated risk; they are not a safety guarantee, and the calibration choice still needs group
-    confirmation.
+17. **Why use risk bands if 118 phishing URLs land in Low?** We disclose it: 118 of 20,104 held-out phishing URLs
+    (0.6 %) are Low, and 45 legitimate URLs are High. The bands communicate estimated risk; they are not a safety
+    guarantee.
 18. **Is the collection bias leakage?** No: leakage is information about the label that would not be available at
     prediction time (like `URLSimilarityIndex`). The URL format is available at prediction time, but in this dataset
     it is correlated with the label only because of how the two classes were collected. It inflates the scores in

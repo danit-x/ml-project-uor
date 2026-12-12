@@ -101,14 +101,12 @@ provisional.
 
 ## 8. Risk scoring and explainability (4.11, 4.13)
 
-The served score is the Random Forest probability, sigmoid-calibrated with grouped folds on training rows only.
-Sigmoid was re-checked on a 20,000-row development sample (lowest out-of-fold Brier score and log loss); in that check
-the internal calibration CV folds were ungrouped, and it was not repeated on the full training split.
-Bands: Low < 0.30 ≤ Medium < 0.70 ≤ High. On the held-out rows the calibrated score has Brier 0.0038
-(`reports/main_full_run_2026-11-24.log`); Low holds 57 % of URLs (0.4 % phishing), Medium 0.2 % (40 % phishing), High 43 % (99.7 % phishing) (`reports/risk_bands.csv`).
-**Disclosure: 108 of the 20,104 held-out phishing URLs are placed in the Low band** (and 61 legitimate URLs in High), so
-"Low" means low estimated risk, not "safe". (This 108 is a calibrated-forest band count, not LR's 108 false negatives in §6: the counts are equal by
-coincidence and the two sets only partly overlap.)
+The served score is the Random Forest probability, isotonic-calibrated with grouped folds on training rows only.
+_Updated 2026-12-05 (the 2026-11-24 version used sigmoid)._ Isotonic was chosen on the full training split with grouped outer and inner folds (out-of-fold Brier / log loss: none 0.004424 / 0.02579, sigmoid 0.003673 / 0.01814, isotonic 0.003603 / 0.01738; `reports/tuning/calibration_grouped.csv`). It replaced sigmoid on 2026-12-05.
+Bands: Low < 0.30 ≤ Medium < 0.70 ≤ High. On the held-out rows the calibrated score has Brier 0.0037
+(`reports/main_full_run_2026-12-05.log`); Low holds 57.3 % of URLs (0.4 % phishing), Medium 0.3 % (51 % phishing), High 42.4 % (99.8 % phishing) (`reports/risk_bands.csv`).
+**Disclosure: 118 of the 20,104 held-out phishing URLs are placed in the Low band** (and 45 legitimate URLs in High), so
+"Low" means low estimated risk, not "safe".
 Calibration and bands are a project-owner decision for this evaluation; group confirmation is pending. SHAP (TreeExplainer) gives the top features of each score;
 `python demo.py` shows score, band, prediction, true label and the top contributions for held-out test URLs only
 (it refuses arbitrary URLs: several inputs come from the dataset authors' feature extractor).
