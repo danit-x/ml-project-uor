@@ -246,5 +246,50 @@
       "leaves_per_tree_mean": 659.7693333333333
     },
     "seconds": 291.3
+  },
+  "rf_full": {
+    "protocol": "all TRAINING rows (data.split_index); shared grouped 5-fold CV (evaluate.cv_folds with groups); url_engineered",
+    "n_rows": 188297,
+    "grid": {
+      "max_depth": [
+        20,
+        30,
+        null
+      ],
+      "min_samples_leaf": [
+        1
+      ],
+      "max_features": [
+        0.5,
+        "sqrt"
+      ]
+    },
+    "n_estimators_fixed": 300,
+    "n_candidates_planned": 6,
+    "n_candidates_done": 6,
+    "n_candidates_resumed": 0,
+    "complete": true,
+    "time_budget_s": 21600.0,
+    "selection_rule": "fewest mean leaves per tree with mean F1 >= best - SE(best)",
+    "best": {
+      "max_depth": 20,
+      "min_samples_leaf": 1,
+      "max_features": 0.5,
+      "n_estimators": 300,
+      "f1_mean": 0.9950461477218197,
+      "f1_std": 0.00022055289457474598,
+      "f1_se": 0.00011027644728737298,
+      "leaves_per_tree_mean": 1334.6046666666666
+    },
+    "one_se_choice": {
+      "max_depth": 20,
+      "min_samples_leaf": 1,
+      "max_features": 0.5,
+      "n_estimators": 300,
+      "f1_mean": 0.9950461477218197,
+      "f1_std": 0.00022055289457474598,
+      "leaves_per_tree_mean": 1334.6046666666666
+    },
+    "seconds": 225.4
   }
 }
