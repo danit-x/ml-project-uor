@@ -59,9 +59,9 @@ def _host(url: str) -> str:
     return re.split(r"[/?#]", _SCHEME.sub("", url), maxsplit=1)[0]
 
 
-def _body(url: str) -> str:
-    """Trimmed URL (last character dropped), scheme and a leading 'www.' removed."""
-    return re.sub(r"^www\.", "", _SCHEME.sub("", url[:-1]))
+def _body(url: str, trim: bool = True) -> str:
+    """URL (last character dropped when trim), scheme and a leading 'www.' removed."""
+    return re.sub(r"^www\.", "", _SCHEME.sub("", url[:-1] if trim else url))
 
 
 def _char_counts(body: str) -> np.ndarray:
@@ -93,12 +93,17 @@ def _continuation_rate(host: str) -> float:
     return sum(longest.values()) / len(name)
 
 
-def extract(url: str, tables: Tables) -> dict:
-    """The 23 `url_engineered` features of one URL (keys = FEATURES)."""
+def extract(url: str, tables: Tables, trim: bool = True) -> dict:
+    """The 23 `url_engineered` features of one URL (keys = FEATURES).
+
+    trim=True applies the dataset's majority rule (last character dropped); trim=False
+    applies the rule of the remaining dataset batches. Only the verification uses False.
+    """
     url = str(url).strip()
     host = _host(url)
-    body = _body(url)
-    length = max(len(url) - 1, 1)
+    body = _body(url, trim)
+    url_length = len(url) - 1 if trim else len(url)
+    length = max(url_length, 1)
     tld = host.rsplit(".", 1)[-1].split(":")[0] if "." in host else ""
 
     letters = sum(c.isalpha() for c in body)
@@ -110,7 +115,7 @@ def extract(url: str, tables: Tables) -> dict:
 
     depth, longest, fields, _ = features._url_features(url)
     return {
-        "URLLength": len(url) - 1,
+        "URLLength": url_length,
         "DomainLength": len(host),
         "IsDomainIP": int(bool(_IPV4.match(host))),
         "CharContinuationRate": _continuation_rate(host),

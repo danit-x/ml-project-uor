@@ -82,6 +82,11 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(list(frame.columns), cols)
         self.assertEqual(len(frame), 2)
 
+    def test_trim_false_keeps_last_character(self):
+        got = ux.extract("http://ethereum-uma.com", TABLES, trim=False)
+        self.assertEqual(got["URLLength"], len("http://ethereum-uma.com"))
+        self.assertEqual(got["NoOfLettersInURL"], 14)
+
     def test_extract_covers_primary_features(self):
         self.assertEqual(set(ux.extract("https://a.com", TABLES)), set(ux.FEATURES))
 
@@ -97,6 +102,33 @@ class BuildTablesTest(unittest.TestCase):
         tables = ux.build_tables(raw)
         self.assertEqual(tables.tld, {"com": 0.5, "org": 0.1})
         self.assertAlmostEqual(ux.extract("https://www.aa.com", tables)["URLCharProb"], 0.02, places=6)
+
+
+class MatchReportTest(unittest.TestCase):
+    def test_match_report_perfect_on_fixtures(self):
+        import verify_url_extractor as v
+        urls = ["https://www.uni-mainz.de", "http://ethereum-uma.com", "http://198.98.58.123/",
+                "https://a.com/x%20y?q=1&r=2", "github.com/user/repo"]
+        cols = ["URLLength", "LetterRatioInURL", "TLDLegitimateProb", "url_path_depth"]
+        frame = ux.extract_frame(urls, TABLES, cols).assign(URL=urls)
+        report = v.match_report(frame, cols, TABLES)
+        self.assertEqual(list(report["feature"]), cols)
+        self.assertTrue((report["match_rate"] == 1.0).all())
+        self.assertTrue((report["match_rate_row_rule"] == 1.0).all())
+        self.assertTrue((report["n_rows"] == 5).all())
+
+    def test_match_report_counts_mismatch(self):
+        import verify_url_extractor as v
+        frame = pd.DataFrame({"URL": ["https://a.com", "https://b.com"], "URLLength": [12, 99]})
+        report = v.match_report(frame, ["URLLength"], TABLES)
+        self.assertEqual(report.loc[0, "match_rate"], 0.5)
+
+    def test_row_rule_uses_untrimmed_rows(self):
+        import verify_url_extractor as v
+        frame = pd.DataFrame({"URL": ["https://a.com", "https://bb.com"], "URLLength": [12, 14]})
+        report = v.match_report(frame, ["URLLength"], TABLES)
+        self.assertEqual(report.loc[0, "match_rate"], 0.5)
+        self.assertEqual(report.loc[0, "match_rate_row_rule"], 1.0)
 
 
 if __name__ == "__main__":
