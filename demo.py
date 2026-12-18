@@ -78,7 +78,7 @@ def score_any_url(url, df, test_idx, cols, calibrated, tables):
     "training" (a dataset row used to fit the models: dataset values, shown for
     reference only) or "outside" (not in the dataset: features from url_extractor).
     """
-    url = str(url).strip()
+    url = url_extractor.normalize(url)
     hits = df.index[df["URL"] == url]
     if len(hits):
         idx = hits[0]
@@ -134,6 +134,12 @@ def main(url=None, n=3, top=3):
     df, test_idx = test_rows(manifest)
     cols = manifest["feature_sets"][PRIMARY]
     if url is not None:
+        try:
+            scored_as = url_extractor.normalize(url)
+        except ValueError as err:
+            sys.exit(f"Cannot score this input: {err}")
+        if scored_as != str(url).strip():
+            print(f"Scored as {scored_as} (the dataset's URLs are lowercase and start with a scheme).")
         tables = url_extractor.build_tables(df)
         row, score, source = score_any_url(url, df, test_idx, cols, calibrated, tables)
         if source == "held-out":
@@ -142,7 +148,7 @@ def main(url=None, n=3, top=3):
         label = "unknown"
         if source == "training":
             label = "phishing" if data.get_target(df).loc[row.index[0]] == 1 else "legitimate"
-        show_extracted(str(url).strip(), row, source, label, forest_model, score, top)
+        show_extracted(scored_as, row, source, label, forest_model, score, top)
         return
     else:
         scores_all = risk.risk_score(calibrated, df.loc[test_idx, cols])

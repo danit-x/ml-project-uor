@@ -61,11 +61,18 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(got["TLDLegitimateProb"], ux.unseen_tld_prob(TABLES))
         self.assertEqual(ux.unseen_tld_prob(TABLES), 0.01)
 
-    def test_no_scheme(self):
-        got = ux.extract("github.com/user/repo", TABLES)
-        self.assertEqual(got["DomainLength"], len("github.com"))
-        self.assertEqual(got["URLLength"], len("github.com/user/repo") - 1)
-        self.assertEqual(got["url_path_depth"], 2)
+    def test_no_scheme_gets_https(self):
+        self.assertEqual(ux.normalize("github.com/user/repo"), "https://github.com/user/repo")
+        self.assertEqual(ux.extract("github.com/user/repo", TABLES), ux.extract("https://github.com/user/repo", TABLES))
+
+    def test_uppercase_is_lowercased(self):
+        self.assertEqual(ux.extract("HTTPS://WWW.UNI-MAINZ.DE", TABLES), ux.extract("https://www.uni-mainz.de", TABLES))
+        self.assertEqual(ux.extract("https://Example.DE", TABLES)["TLDLegitimateProb"], 0.4)
+
+    def test_empty_or_hostless_url_rejected(self):
+        for bad in ("", "   ", "http://", "https:///path"):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                ux.extract(bad, TABLES)
 
     def test_whitespace_stripped(self):
         self.assertEqual(ux.extract("  https://www.uni-mainz.de \n", TABLES),

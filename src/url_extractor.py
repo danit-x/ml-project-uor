@@ -55,6 +55,20 @@ def unseen_tld_prob(tables: Tables) -> float:
     return min(tables.tld.values())
 
 
+def normalize(url: str) -> str:
+    """URL in the dataset's form: stripped, lowercased, 'https://' added when no scheme is given.
+
+    Every PhiUSIIL URL is lowercase and starts with a scheme, so other inputs would fall
+    outside what the models saw. Raises ValueError for an empty URL or one without a host.
+    """
+    url = str(url).strip().lower()
+    if url and not _SCHEME.match(url):
+        url = "https://" + url.lstrip("/")
+    if not url or not _host(url):
+        raise ValueError(f"not a URL with a host: {url!r}")
+    return url
+
+
 def _host(url: str) -> str:
     return re.split(r"[/?#]", _SCHEME.sub("", url), maxsplit=1)[0]
 
@@ -99,7 +113,7 @@ def extract(url: str, tables: Tables, trim: bool = True) -> dict:
     trim=True applies the dataset's majority rule (last character dropped); trim=False
     applies the rule of the remaining dataset batches. Only the verification uses False.
     """
-    url = str(url).strip()
+    url = normalize(url)
     host = _host(url)
     body = _body(url, trim)
     url_length = len(url) - 1 if trim else len(url)
