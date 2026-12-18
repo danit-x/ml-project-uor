@@ -124,7 +124,7 @@ class OfficialComparisonTest(unittest.TestCase):
     def test_protocol_labels(self):
         self.assertEqual(main._protocol("url_engineered", "Decision Tree"), "official")
         self.assertEqual(main._protocol("url_base", "Random Forest"), "secondary")
-        self.assertEqual(main._protocol("url_engineered", "SVM"), "provisional")
+        self.assertEqual(main._protocol("url_engineered", "SVM"), "supplementary")
 
     def test_official_has_three_main_models_on_primary_only(self):
         table = self._table()

@@ -21,7 +21,7 @@ Protocol (group decisions of 2026-11-24):
    training rows and evaluated once on the held-out rows, written to
    reports/results.csv with a Brier score and a protocol column:
    "official" = the three main models on url_engineered, "secondary" = the
-   three main models on url_base / extended, "provisional" = SVM (its C = 100
+   three main models on url_base / extended, "supplementary" = SVM (its C = 100
    comes from grouped training CV in member4_evaluation.py, but main.py runs
    grouped CV for the three main models only, so the SVM is reported
    separately, never in the official comparison).
@@ -73,9 +73,9 @@ def _role(set_name):
 
 
 def _protocol(set_name, model_name):
-    """official / secondary / provisional label of one results row (see module docstring)."""
+    """official / secondary / supplementary label of one results row (see module docstring)."""
     if model_name not in MAIN_MODELS:
-        return "provisional"
+        return "supplementary"
     return "official" if set_name == features.PRIMARY_FEATURE_SET else "secondary"
 
 
@@ -161,7 +161,7 @@ def run(data_path=None, sample=None, save_models=True, explain_rows=500, cv=True
     print(f"\nOFFICIAL comparison ({features.PRIMARY_FEATURE_SET}, grouped split and folds) "
           f"-> {config.RESULTS_DIR / official_name}")
     print(official.round(4).to_string(index=False))
-    svm_rows = table.loc[table["protocol"] == "provisional"]
+    svm_rows = table.loc[table["protocol"] == "supplementary"]
     if len(svm_rows):
         print(f"\nSVM (reported separately, not part of the official comparison: C = {svm.BEST_C} "
               "from grouped training CV in member4_evaluation.py):")
