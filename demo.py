@@ -90,6 +90,78 @@ def score_any_url(url, df, test_idx, cols, calibrated, tables):
     return row, float(risk.risk_score(calibrated, row)[0]), source
 
 
+# Models compared in the demo UI, in the order of the official comparison (SVM is
+# supplementary). Each value is the saved file stem; the Random Forest entry is the
+# calibrated forest, the one main.py serves as the risk score.
+COMPARED = {
+    "Logistic Regression": f"logistic_regression_{PRIMARY}",
+    "Random Forest": f"random_forest_calibrated_{PRIMARY}",
+    "Decision Tree": f"decision_tree_{PRIMARY}",
+    "SVM": f"svm_{PRIMARY}",
+}
+
+
+def load_context():
+    """Everything score_url() needs, loaded once (about a minute on the full data).
+
+    Output: dict with manifest, forest, calibrated, models (COMPARED name -> fitted
+    model, files that are missing are left out), df, test_idx, cols, tables.
+    Used by app.py (cached) so each URL is then scored in well under a second.
+    """
+    manifest, forest_model, calibrated = load_models()
+    df, test_idx = test_rows(manifest)
+    models = {}
+    for name, stem in COMPARED.items():
+        path = config.MODELS_DIR / f"{stem}.joblib"
+        if name == "Random Forest":
+            models[name] = calibrated
+        elif path.exists():
+            models[name] = joblib.load(path)
+    return {"manifest": manifest, "forest": forest_model, "calibrated": calibrated, "models": models,
+            "df": df, "test_idx": test_idx, "cols": manifest["feature_sets"][PRIMARY],
+            "tables": url_extractor.build_tables(df)}
+
+
+def score_url(url, ctx, top=3, explain_with="Random Forest") -> dict:
+    """Risk scores, bands, labels and reasons for one URL, as data (no printing).
+
+    Inputs: the URL as typed, load_context()'s dict, number of reasons, and the
+    model whose reasons to return (a key of ctx["models"]).
+    Output: dict with url (as scored), changed (normalization changed the input),
+    score / band / predicted (the calibrated Random Forest, the served risk score),
+    label ("phishing" / "legitimate" / "unknown"), source ("held-out" / "training" /
+    "outside"), bare_homepage, models (one dict per model in ctx["models"]: name,
+    score, band, predicted; only the Random Forest and the SVM are calibrated) and
+    reasons (explain.explain_one table of explain_with: feature, value,
+    contribution, pushes_towards; the forest is explained through its uncalibrated
+    trees with SHAP, LR and SVM through their linear contributions).
+    Raises ValueError for input that is not a URL (url_extractor.normalize).
+    """
+    scored_as = url_extractor.normalize(url)
+    df = ctx["df"]
+    row, score, source = score_any_url(scored_as, df, ctx["test_idx"], ctx["cols"],
+                                       ctx["calibrated"], ctx["tables"])
+    label = "unknown"
+    if source != "outside":
+        label = "phishing" if data.get_target(df).loc[row.index[0]] == 1 else "legitimate"
+    models = []
+    for name, model in ctx.get("models", {}).items():
+        s = float(model.predict_proba(row)[0, 1])
+        models.append({"name": name, "score": s, "band": risk.risk_level(s),
+                       "predicted": "phishing" if s >= 0.5 else "legitimate"})
+    by_name = {m["name"]: m for m in models}
+    if explain_with == "Random Forest" or explain_with not in by_name:
+        reasons = explain.explain_one(ctx["forest"], row, score, top=top)
+    else:
+        reasons = explain.explain_one(ctx["models"][explain_with], row, by_name[explain_with]["score"], top=top)
+    return {"url": scored_as, "changed": scored_as != str(url).strip(), "score": score,
+            "band": risk.risk_level(score),
+            "predicted": "phishing" if score >= 0.5 else "legitimate",
+            "label": label, "source": source,
+            "bare_homepage": bool(data.bare_homepage_mask(pd.Series([scored_as])).iloc[0]),
+            "models": models, "reasons": reasons}
+
+
 def show_extracted(url, row, source, label, forest_model, score, top):
     """Print a URL scored outside the held-out rows, with its label."""
     table = explain.explain_one(forest_model, row, score, top=top)
