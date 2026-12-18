@@ -501,7 +501,7 @@ These steps happen in this order. Status updated 2026-11-24 for the progress eva
 | # | Step | Rule | Current state (2026-11-24) |
 |---|---|---|---|
 | 1 | Near-duplicate URL handling | Decide before any final run, because it changes everyone's data. Handle it in `clean()` or `split()` so all models see the same rows. | **Done 2026-11-24.** Rows are kept; `data.url_group_key()` groups them (scheme, `www.`, hostname case, trailing `/`; path and query kept) and `data.split()` / `evaluate.cv_folds()` keep each group on one side. 231,779 groups, 3,287 with several rows; 43 label-conflict groups (86 rows) kept as label noise (`data.conflicting_label_groups()`). |
-| 2 | Domain-grouped vs random split | Decide one split for everyone. `data.split()` stays the only way to split. | **Group decision 2026-11-24:** group-aware split on the normalised URL (`url_group_key`). **Domain-level grouping is deferred for this progress evaluation, not permanently rejected:** it was not evaluated at this stage, and the remaining domain overlap between train and test (about 4 % of test URLs, measured on a 20k sample under the old random split) is a documented limitation to revisit for the final report. |
+| 2 | Domain-grouped vs random split | Decide one split for everyone. `data.split()` stays the only way to split. | **Group decision 2026-11-24:** group-aware split on the normalised URL (`url_group_key`). **Domain-level grouping is deferred for this progress evaluation, not permanently rejected:** it was not evaluated at this stage, and the remaining domain overlap is a documented limitation. **Group decision 2026-12-18:** keep the URL-group split for the final report; 3,070 of 47,073 test rows (6.5 %) share an exact hostname with a training URL (`reports/member4/split_overlap.csv`, full data, current split). |
 | 3 | Feature selection and feature freeze | Select features on training rows only (`select_features(df.loc[X_train.index], ...)`). Then freeze the feature list for both feature sets (`original`, `engineered`) before final tuning. | **Done 2026-11-24.** `features.build_feature_sets()` (training rows only) builds `url_base` (20), `url_engineered` (23, primary) and `extended` (52). `URLSimilarityIndex` is excluded from all (`features.EXCLUDED_FEATURES`); `url_encoded_byte_count` is removed as redundant (\|r\| 0.994 with `NoOfAmpersandInURL`). |
 | 4 | Tuning and model selection on training data | Tune hyperparameters and compare models with cross-validation on the training split only. Re-tune after the feature freeze. | **Done 2026-11-24.** Grouped CV (`evaluate.cv_folds`) on `url_engineered`: LR C = 1000 (full training split, upper edge), DT max_depth 20 (full training split, complexity review), RF bounded search on a 50,000-row group-preserving subset. SVM retuned with grouped CV (C = 100, PR #11), supplementary. |
 | 5 | Final test-set usage | Run `evaluate.evaluate()` on the official 47,073-row test set **once per model**, after steps 1 to 4 are frozen. Nothing is changed after that. | **Done 2026-11-24** by `python main.py` (frozen `build()` of every model; `reports/official_comparison.csv`). The 2026-11-17 LR test report is superseded. |
@@ -641,8 +641,8 @@ Current as of 2026-12-18 (final report; same list as `docs/final_analysis.md` se
 - **Calibration (updated 2026-12-05).** The served model, `risk.calibrate()`, is isotonic with grouped folds. Isotonic was chosen on the full training split with grouped outer and inner folds (out-of-fold Brier / log loss: none 0.004424 / 0.02579, sigmoid 0.003673 / 0.01814, isotonic 0.003603 / 0.01738; `reports/tuning/calibration_grouped.csv`). It replaced sigmoid on 2026-12-05.
   On the held-out rows the Brier score is 0.00372; 118 phishing URLs fall in the Low band and 45 legitimate URLs in
   High (`reports/risk_bands.csv`).
-- **Domain-level grouping deferred.** Near-duplicate URLs are grouped, but URLs from the same domain can still be on
-  both sides of the split (about 4 % of test URLs on an earlier 20k-sample check); deferred, not rejected.
+- **Domain-level grouping not used (group decision 2026-12-18).** Near-duplicate URLs are grouped, but URLs from the
+  same domain can still be on both sides of the split: 3,070 of 47,073 test rows (6.5 %) share an exact hostname with a training URL (`reports/member4/split_overlap.csv`, full data, current split).
 - **Demo on new URLs.** The dataset's URL features come from the authors' own, unpublished extractor.
   `src/url_extractor.py` reproduces it: with each row's own trimming rule its formulas match the dataset on 98.6 % to
   100 % of rows per feature (`reports/url_extractor_match.csv`). Because of the URL-format bias above, ordinary
@@ -658,8 +658,8 @@ Current as of 2026-12-18 (final report; same list as `docs/final_analysis.md` se
 (the URL extractor is in its own pull request). Done since the progress evaluation: isotonic calibration (PR #9); LR
 and data contribution (PR #10); SVM grouped retune, C = 100 (PR #11); risk, explanation and calibration tests
 (PR #12); full-data rerun and `docs/final_analysis.md` (PR #13); Decision Tree interpretation and figures (PR #14);
-`demo.py --url` for any URL via `src/url_extractor.py`. Remaining: final report document and slides; group
-confirmation of the open items in the decisions table below and of the contribution table.
+`demo.py --url` for any URL via `src/url_extractor.py`. All open group decisions and the contribution table were
+confirmed on 2026-12-18 (decisions table below). Remaining: final report document and slides.
 
 **Summary of 2026-11-24 (progress evaluation, history).** Done on `integration/decision-tree-corrections`
 (uncommitted working tree): URL grouping + group-aware split + grouped CV; the three agreed feature sets with
@@ -747,21 +747,23 @@ as Danith Thanthrige.
 | Final test-set evaluation, once per model | Each model owner | Full run |
 | Final analysis and report (4.14) | Whole group | Everything above |
 
-### Pending group decisions
+### Group decisions
 
-**Group decision** rows were agreed by the group. **Project-owner decision** rows were taken by Madushanka D.M.C on
-2026-11-24 for the progress evaluation and still need group confirmation. **Evidence-based finding** rows record a
-measured fact, not a vote. **Deferred** rows stay open.
+**Group decision** rows were agreed by the group. **Evidence-based finding** rows record a measured fact, not a vote.
+All decisions that were open at the progress evaluation were confirmed by the group on 2026-12-18; none is open.
 
 | Decision | Options under discussion | Affects | Status |
 |---|---|---|---|
 | `URLSimilarityIndex` | keep / drop in `select_features()` / report both | everyone's results | **Group decision 2026-11-19: drop.** Applied in `main.DROPPED_FEATURES` for both feature sets. |
 | Risk bands and calibration | keep the Low / Medium / High bands (0.30 / 0.70; not in proposal 4.11) or report the score only; sigmoid-calibrated score (better Brier score, 4 phishing URLs in Low on the 20k sample) or raw score (no phishing in Low) | risk score, demo | **Updated 2026-12-05:** isotonic replaces sigmoid (PR #9); the 0.30 / 0.70 bands are unchanged. Disclose that 118 held-out phishing URLs fall in Low and 45 legitimate URLs in High (`reports/risk_bands.csv`) |
 | Near-duplicate URLs | (a) keep as now; (b) normalise only safe cases and deduplicate; (c) group-aware split; (d) drop only the conflicting pair (details in nb01 §4) | `clean()` or `split()`, everyone's data | **Group decision 2026-11-24: (c)** group-aware split and CV with the agreed normalization; conflicting groups kept |
-| Domain-grouped splitting | keep the URL-group split / split grouped by domain | `split()`, everyone's data | **Deferred for this progress evaluation, not permanently rejected.** The current split groups near-duplicate URLs (group decision above); domain-level grouping is to be revisited for the final report |
+| Domain-grouped splitting | keep the URL-group split / split grouped by domain | `split()`, everyone's data | **Group decision 2026-12-18: keep the URL-group split** and report the domain overlap as a limitation; no rerun, because a domain split would change every result just before the final report. Measured: 3,070 of 47,073 test rows (6.5 %) share an exact hostname with a training URL (`reports/member4/split_overlap.csv`, full data, current split). Domain-grouped evaluation is future work |
 | `IsHTTPS` | keep / drop / keep and also report a URL-only result | everyone's results | **Group decision 2026-11-24:** out of the primary URL-only sets; only in `extended` |
 | Page features with collection bias (`LineOfCode`, `NoOfExternalRef`, `NoOfImage`, ...) | retain / exclude / retain and also report a URL-only result | everyone's results, feature freeze | **Group decision 2026-11-24:** out of the primary URL-only sets; only in `extended` |
-| Engineered features | keep `url_engineered` as primary / switch to `url_base` | primary results | **Project-owner decision 2026-11-24, group confirmation pending:** keep `url_engineered` as primary; report that the engineered features gave no measurable improvement |
+| Engineered features | keep `url_engineered` as primary / switch to `url_base` | primary results | **Group decision 2026-12-18 (confirms the project-owner decision of 2026-11-24):** keep `url_engineered` as primary, because it was chosen before the results were seen; report that the engineered features gave no measurable improvement |
+| Demo lookup tables (`src/url_extractor.py`) | build `TLDLegitimateProb` and the `URLCharProb` character table from all rows / from training rows only | demo on new URLs | **Group decision 2026-12-18: all rows.** They are the dataset authors' fixed per-TLD and per-character values, not labels and not fitted by us, so no test label is used and it is not leakage |
+| SVM label in `reports/results.csv` | `provisional` / `supplementary` | results tables, report | **Group decision 2026-12-18: `supplementary`.** Retuned with grouped training CV (C = 100, PR #11), reported next to, not inside, the official comparison (confirmed by Dharmasiri S.O.R) |
+| Contribution table | as in `docs/progress_evaluation/` and this README | report, viva | **Confirmed by all four members 2026-12-18**, including the attribution of `danit-x` commits to Thanthrige D.P |
 | URL-format collection bias | report as limitation / format-controlled evaluation / second dataset | interpretation of all URL-only results | **Evidence-based finding (not a group vote), 2026-11-24:** reported as the main limitation, shown with `reports/format_baseline.csv` and `format_controlled.csv`; independent-dataset evaluation is future work |
 
 ---
@@ -779,7 +781,7 @@ measured fact, not a vote. **Deferred** rows stay open.
 | Model evaluation | Same metrics for all models, comparison table and plots, leakage discussion | Dharmasiri S.O.R (comparison), each owner (own model) | Done: `reports/official_comparison.csv`, `reports/results.csv`, format baseline and format-controlled breakdown |
 | Demonstration | Live run of the pipeline and notebook sections | Thanthrige D.P (`main.py`), each owner | Ready: `python demo.py` (held-out URLs) and `python demo.py --url "<any URL>"` (score, band, SHAP), nb04 Part A |
 | Viva | Every member explains and defends their own part | Everyone | Notes: `docs/progress_evaluation/presentation_outline.md` |
-| Individual contribution | Visible commits and pull requests from every member | Everyone | Original commits from all four members are preserved (see the progress document). The 2026-11-24 integration and grouped-CV retuning across all modules was done by Madushanka D.M.C and is not yet committed. Members still have to confirm the contribution table |
+| Individual contribution | Visible commits and pull requests from every member | Everyone | Original commits from all four members are preserved (see the progress document). The 2026-11-24 integration and grouped-CV retuning across all modules was done by Madushanka D.M.C (committed and merged in PR #8). **Contribution table confirmed by all four members, 2026-12-18** |
 
 ### Evaluation logistics
 

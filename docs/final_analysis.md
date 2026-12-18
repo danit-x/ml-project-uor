@@ -82,7 +82,9 @@ not as a better detector.
 
 - Collection bias (section 3) is the main limitation. No claim of real-world accuracy is made.
 - One dataset from one collection period.
-- URLs are grouped by near-duplicate, not by domain, so a domain can appear in both train and test.
+- URLs are grouped by near-duplicate, not by domain, so a domain can appear in both train and test: 3,070 of
+  47,073 test rows (6.5 %) share an exact hostname with a training URL (`reports/member4/split_overlap.csv`). The
+  group kept this split for the final report (decision of 2026-12-18).
 - Random Forest was tuned on a 50,000-row training subset.
 - Logistic Regression's `C` = 1000 is at the edge of the searched range.
 - The calibrated score is explained by the uncalibrated forest's SHAP values, which is an approximation.
