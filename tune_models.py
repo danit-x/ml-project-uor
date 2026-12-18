@@ -60,7 +60,7 @@ from src.models import forest, logreg, tree
 
 OUT_DIR = config.RESULTS_DIR / "tuning"
 DT_DEPTH_CURVE = [8, 12, 16, 20, 24, 28, 32, None]
-PARTS = ("fs", "dt", "lr", "rf", "lr_followup", "rf_subset")
+PARTS = ("fs", "dt", "lr", "rf", "lr_followup", "rf_subset", "rf_full")
 DEFAULT_PARTS = ("fs", "dt", "lr", "rf")
 
 
@@ -295,90 +295,173 @@ def part_lr_followup(X, y, folds, sample, time_budget):
     }
 
 
-def part_rf_subset(train_df, cols, y, g, sample, time_budget):
-    """Bounded grouped RF search on a group-preserving subset of the training rows.
+def _rf_value(v):
+    """Grid value as written in the code: NaN/None -> None, '0.5' -> 0.5, 20.0 -> 20, 'sqrt' kept.
 
-    Subset: data.group_subset(g, forest.SUBSET_ROWS) (whole URL groups, seeded).
-    Folds: evaluate.cv_folds on the subset's rows and groups (5 grouped folds).
-    Grid: forest.SUBSET_PARAM_GRID with n_estimators = forest.SUBSET_N_ESTIMATORS.
-    Every candidate also records the mean leaves and depth per tree of its fold
-    forests. Rule fixed before the run (as for the tree): best = highest mean
-    F1; chosen = the candidate with the fewest mean leaves per tree among those
-    with mean F1 >= best - SE(best). One CSV row is appended per candidate, and
-    the time budget is checked between candidates.
+    Why: a resumed partial CSV stores max_depth None as an empty cell (NaN) and a mixed
+    max_features column as strings, so both must be mapped back before comparing candidates.
+    """
+    if v is None or (isinstance(v, float) and np.isnan(v)):
+        return None
+    v = v.item() if hasattr(v, "item") else v
+    if isinstance(v, str):
+        try:
+            v = float(v)
+        except ValueError:
+            return v
+    return int(v) if isinstance(v, float) and v.is_integer() and v > 1 else v  # 20.0 -> 20, keep 0.5
+
+
+def _rf_grid_search(X, y, folds, grid, n_estimators, stem, sample, time_budget, resume=False):
+    """Bounded grouped RF grid search with the one-SE leaves rule; one CSV row per candidate.
+
+    Inputs: training features/labels, CV folds (evaluate.cv_folds, grouped), the grid,
+    the fixed tree count, the output stem (reports/tuning/<stem>.csv and <stem>_partial.csv),
+    a time budget in seconds (checked between candidates) and whether to resume.
+    Output: (table sorted by mean F1 with within_1se_of_best and chosen, summary dict).
+    Every candidate records mean leaves and depth per tree of its fold forests. Rule fixed
+    before the run (as for the tree): best = highest mean F1; chosen = the candidate with
+    the fewest mean leaves per tree among those with mean F1 >= best - SE(best).
+    Folds are fitted one at a time and each fold forest is dropped after its trees are
+    counted, so at most one forest is in memory. resume=True keeps the partial CSV and
+    skips candidates already in it (a crash or sleep loses only the running candidate).
     """
     from itertools import product
     from sklearn.ensemble import RandomForestClassifier
+    try:
+        import psutil
+        proc = psutil.Process()
+    except ImportError:  # optional: only used to log memory
+        proc = None
 
-    sub = data.group_subset(g, forest.SUBSET_ROWS)
-    Xs, ys, gs = train_df.loc[sub, cols], y.loc[sub], g.loc[sub]
-    folds = evaluate.cv_folds(Xs, ys, gs)
-    print(f"RF subset: {len(sub):,} training rows, {gs.nunique():,} groups, phishing share "
-          f"{ys.mean():.4f} (full training {y.mean():.4f}); folds {[len(v) for _, v in folds]}",
-          flush=True)
-    grid = forest.SUBSET_PARAM_GRID
     candidates = [dict(zip(grid, values)) for values in product(*grid.values())]
-    partial = _name("rf_subset_search_partial", sample)
-    append = _csv_appender(partial)
-    rows, start = [], time.perf_counter()
+    key = lambda p: tuple(_rf_value(p[k]) for k in grid)
+    partial = _name(f"{stem}_partial", sample)
+    done = {}
+    if resume and partial.exists():
+        for r in pd.read_csv(partial).to_dict("records"):
+            r.update({k: _rf_value(r[k]) for k in grid})
+            done[key(r)] = r
+        print(f"Resuming: {len(done)} candidate(s) already in {partial.name}", flush=True)
+        append = lambda row: pd.DataFrame([row]).to_csv(partial, mode="a", header=False, index=False)
+    else:
+        append = _csv_appender(partial)
+    rows, start, n_resumed = [], time.perf_counter(), 0
     for i, params in enumerate(candidates, 1):
+        if key(params) in done:
+            rows.append(done[key(params)])
+            n_resumed += 1
+            continue
         if time.perf_counter() - start > time_budget:
-            print(f"TIME BUDGET of {time_budget:.0f} s exceeded: stopping with {i - 1}/"
-                  f"{len(candidates)} candidates", flush=True)
+            print(f"TIME BUDGET of {time_budget:.0f} s exceeded: stopping before candidate {i}/"
+                  f"{len(candidates)}", flush=True)
             break
-        model = RandomForestClassifier(n_estimators=forest.SUBSET_N_ESTIMATORS, n_jobs=-1,
+        model = RandomForestClassifier(n_estimators=n_estimators, n_jobs=-1,
                                        random_state=config.RANDOM_STATE, **params)
         t0 = time.perf_counter()
-        cv = cross_validate(model, Xs, ys, cv=folds, scoring=evaluate.CV_METRICS,
-                            return_estimator=True, error_score="raise")
-        est = cv["estimator"]
-        f1 = cv["test_f1"]
-        row = {**params, "n_estimators": forest.SUBSET_N_ESTIMATORS,
+        scores = {m: [] for m in evaluate.CV_METRICS}
+        leaves, depths, fit_times, rss = [], [], [], 0.0
+        for fold in folds:
+            cv = cross_validate(model, X, y, cv=[fold], scoring=evaluate.CV_METRICS,
+                                return_estimator=True, error_score="raise")
+            for m in evaluate.CV_METRICS:
+                scores[m].append(cv[f"test_{m}"][0])
+            trees = cv["estimator"][0].estimators_
+            leaves += [t.get_n_leaves() for t in trees]
+            depths += [t.get_depth() for t in trees]
+            fit_times.append(cv["fit_time"][0])
+            if proc is not None:
+                mi = proc.memory_info()
+                rss = max(rss, getattr(mi, "peak_wset", mi.rss) / 1e9)
+            del cv, trees
+        f1 = np.array(scores["f1"])
+        row = {**params, "n_estimators": n_estimators,
                "f1_mean": f1.mean(), "f1_std": f1.std(), "f1_se": f1.std(ddof=1) / np.sqrt(len(f1)),
-               **{f"{m}_mean": cv[f"test_{m}"].mean() for m in evaluate.CV_METRICS if m != "f1"},
+               **{f"{m}_mean": np.mean(scores[m]) for m in evaluate.CV_METRICS if m != "f1"},
                **{f"f1_fold{k}": v for k, v in enumerate(f1)},
-               "leaves_per_tree_mean": np.mean([t.get_n_leaves() for e in est for t in e.estimators_]),
-               "depth_per_tree_mean": np.mean([t.get_depth() for e in est for t in e.estimators_]),
-               "fit_seconds_mean": cv["fit_time"].mean(), "seconds": time.perf_counter() - t0}
-        del cv, est
+               "leaves_per_tree_mean": np.mean(leaves), "depth_per_tree_mean": np.mean(depths),
+               "fit_seconds_mean": np.mean(fit_times), "seconds": time.perf_counter() - t0,
+               "peak_memory_gb": round(rss, 2) if proc is not None else np.nan}
         rows.append(row)
         append(row)
         print(f"[{i}/{len(candidates)}] {params} | f1 {row['f1_mean']:.5f} ± {row['f1_std']:.5f} | "
               f"leaves/tree {row['leaves_per_tree_mean']:.0f} | {row['seconds']:.0f} s | "
-              f"elapsed {time.perf_counter() - start:.0f} s", flush=True)
+              f"peak mem {row['peak_memory_gb']} GB | elapsed {time.perf_counter() - start:.0f} s",
+              flush=True)
+
+    def _params(row):
+        return {k: _rf_value(row[k]) for k in grid} | {"n_estimators": n_estimators}
+
+    summary = {
+        "grid": grid, "n_estimators_fixed": n_estimators,
+        "n_candidates_planned": len(candidates), "n_candidates_done": len(rows),
+        "n_candidates_resumed": n_resumed,
+        "complete": len(rows) == len(candidates), "time_budget_s": time_budget,
+        "selection_rule": "fewest mean leaves per tree with mean F1 >= best - SE(best)",
+    }
+    if not rows:
+        summary["seconds"] = round(time.perf_counter() - start, 1)
+        return pd.DataFrame(), summary
     table = pd.DataFrame(rows).sort_values("f1_mean", ascending=False).reset_index(drop=True)
     best = table.iloc[0]
     table["within_1se_of_best"] = table["f1_mean"] >= best["f1_mean"] - best["f1_se"]
     chosen = table[table["within_1se_of_best"]].sort_values(
         ["leaves_per_tree_mean", "f1_mean"], ascending=[True, False]).iloc[0]
     table["chosen"] = table.index == chosen.name
-    table.to_csv(_name("rf_subset_search", sample), index=False)
+    table.to_csv(_name(stem, sample), index=False)
     print(table.drop(columns=[c for c in table if c.startswith("f1_fold")]).round(5).to_string(index=False))
-
-    def _value(v):
-        if v is None or (isinstance(v, float) and np.isnan(v)):
-            return None
-        v = v.item() if hasattr(v, "item") else v
-        return int(v) if isinstance(v, float) and v.is_integer() and v > 1 else v  # 20.0 -> 20, keep 0.5
-
-    def _params(row):
-        return {k: _value(row[k]) for k in grid} | {"n_estimators": forest.SUBSET_N_ESTIMATORS}
-
-    return {
-        "protocol": "group-preserving subset of the TRAINING rows (data.group_subset, seed "
-                    f"{config.RANDOM_STATE}); grouped 5-fold CV on the subset; url_engineered",
-        "subset_rows": int(len(sub)), "subset_groups": int(gs.nunique()),
-        "subset_phishing_share": float(ys.mean()),
-        "grid": grid, "n_estimators_fixed": forest.SUBSET_N_ESTIMATORS,
-        "n_candidates_planned": len(candidates), "n_candidates_done": len(rows),
-        "complete": len(rows) == len(candidates), "time_budget_s": time_budget,
-        "selection_rule": "fewest mean leaves per tree with mean F1 >= best - SE(best)",
+    summary |= {
         "best": {**_params(best), "f1_mean": float(best["f1_mean"]), "f1_std": float(best["f1_std"]),
                  "f1_se": float(best["f1_se"]), "leaves_per_tree_mean": float(best["leaves_per_tree_mean"])},
         "one_se_choice": {**_params(chosen), "f1_mean": float(chosen["f1_mean"]),
                           "f1_std": float(chosen["f1_std"]),
                           "leaves_per_tree_mean": float(chosen["leaves_per_tree_mean"])},
         "seconds": round(time.perf_counter() - start, 1),
+    }
+    return table, summary
+
+
+def part_rf_subset(train_df, cols, y, g, sample, time_budget):
+    """Bounded grouped RF search on a group-preserving subset of the training rows.
+
+    Subset: data.group_subset(g, forest.SUBSET_ROWS) (whole URL groups, seeded).
+    Folds: evaluate.cv_folds on the subset's rows and groups (5 grouped folds).
+    Grid: forest.SUBSET_PARAM_GRID with n_estimators = forest.SUBSET_N_ESTIMATORS.
+    Search and selection rule: _rf_grid_search (one-SE rule on leaves per tree).
+    """
+    sub = data.group_subset(g, forest.SUBSET_ROWS)
+    Xs, ys, gs = train_df.loc[sub, cols], y.loc[sub], g.loc[sub]
+    folds = evaluate.cv_folds(Xs, ys, gs)
+    print(f"RF subset: {len(sub):,} training rows, {gs.nunique():,} groups, phishing share "
+          f"{ys.mean():.4f} (full training {y.mean():.4f}); folds {[len(v) for _, v in folds]}",
+          flush=True)
+    _, summary = _rf_grid_search(Xs, ys, folds, forest.SUBSET_PARAM_GRID, forest.SUBSET_N_ESTIMATORS,
+                                 "rf_subset_search", sample, time_budget)
+    return {
+        "protocol": "group-preserving subset of the TRAINING rows (data.group_subset, seed "
+                    f"{config.RANDOM_STATE}); grouped 5-fold CV on the subset; url_engineered",
+        "subset_rows": int(len(sub)), "subset_groups": int(gs.nunique()),
+        "subset_phishing_share": float(ys.mean()),
+        **summary,
+    }
+
+
+def part_rf_full(X, y, folds, sample, time_budget):
+    """RF grid on ALL training rows with the shared grouped folds from prepare().
+
+    Grid: forest.FULL_PARAM_GRID with n_estimators = forest.SUBSET_N_ESTIMATORS (300).
+    Same rule as rf_subset (_rf_grid_search). Resumes from rf_full_search_partial.csv,
+    because one candidate can take many minutes on the full split.
+    Why: rf_subset chose the forest on 50,000 rows; this checks the choice on the
+    full training split the forest is actually trained on.
+    """
+    print(f"RF full: {len(X):,} training rows; folds {[len(v) for _, v in folds]}", flush=True)
+    _, summary = _rf_grid_search(X, y, folds, forest.FULL_PARAM_GRID, forest.SUBSET_N_ESTIMATORS,
+                                 "rf_full_search", sample, time_budget, resume=True)
+    return {
+        "protocol": "all TRAINING rows (data.split_index); shared grouped 5-fold CV "
+                    "(evaluate.cv_folds with groups); url_engineered",
+        "n_rows": int(len(X)), **summary,
     }
 
 
@@ -416,6 +499,7 @@ def main(sample=None, parts=DEFAULT_PARTS, time_budget=1500):
         "rf": lambda: part_rf(X, y, g, sample),
         "lr_followup": lambda: part_lr_followup(X, y, folds, sample, time_budget),
         "rf_subset": lambda: part_rf_subset(train_df, cols, y, g, sample, time_budget),
+        "rf_full": lambda: part_rf_full(X, y, folds, sample, time_budget),
     }
     for part in parts:
         print(f"\n=== {part} ===", flush=True)
@@ -431,6 +515,6 @@ if __name__ == "__main__":
     parser.add_argument("--sample", type=int, default=None)
     parser.add_argument("--parts", nargs="+", choices=PARTS, default=list(DEFAULT_PARTS))
     parser.add_argument("--time-budget", type=float, default=1500,
-                        help="seconds per bounded part (lr_followup, rf_subset); partial results are kept")
+                        help="seconds per bounded part (lr_followup, rf_subset, rf_full); partial results are kept")
     args = parser.parse_args()
     main(args.sample, args.parts, args.time_budget)
