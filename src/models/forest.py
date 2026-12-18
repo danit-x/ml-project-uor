@@ -6,8 +6,9 @@ trees lowers the variance of a single tree, and the averaged leaf frequencies
 give the phishing probability used as the risk score (section 4.11).
 
 Hyperparameters in build() (BEST_PARAMS) were chosen by the bounded grouped grid
-search of tune_models.py part "rf_subset" (training rows only, grouped CV folds);
-see reports/tuning/rf_subset_search.csv and notebook 04 Part A. tune() below is
+search of tune_models.py part "rf_subset" (training rows only, grouped CV folds),
+then confirmed on the full training split by part "rf_full"; see
+reports/tuning/rf_subset_search.csv, reports/tuning/rf_full_search.csv and notebook 04 Part A. tune() below is
 the earlier randomized search, kept for the notebook 04 history phases.
 """
 import time
@@ -42,6 +43,17 @@ SUBSET_PARAM_GRID = {
     "max_features": ["sqrt", 0.5],
 }
 
+# Full-training-split check of the subset choice (tune_models.py part "rf_full",
+# plan docs/superpowers/plans/2026-12-18-rf-full-tuning.md): all training rows, the
+# shared grouped 5-fold CV, the same one-SE leaves rule, 300 trees. min_samples_leaf
+# stays 1 (leaf 4 lost 0.002 - 0.009 subset F1 in every combination); depth 30 is
+# added because more rows can support deeper trees. 3 x 2 = 6 candidates, 30 fits.
+FULL_PARAM_GRID = {
+    "max_depth": [20, 30, None],
+    "min_samples_leaf": [1],
+    "max_features": [0.5, "sqrt"],
+}
+
 # Frozen 2026-11-24 from tune_models.py part "rf_subset" (reports/tuning/rf_subset_search.csv):
 # 50,000 training rows in 49,229 whole URL groups (phishing share 0.4270 vs 0.4271 on the
 # full training split), url_engineered (23 features), grouped 5-fold CV on the subset,
@@ -55,6 +67,18 @@ SUBSET_PARAM_GRID = {
 # the forest is trained on the full training split by main.py, whose grouped CV on the
 # full split is in reports/cv_results.csv. Superseded: 500 trees, depth 20, sqrt (20k
 # sample, ungrouped CV, all original features incl. page content).
+#
+# Confirmed 2026-12-19 on the FULL training split by tune_models.py part "rf_full"
+# (reports/tuning/rf_full_search.csv, rf_full.log): 188,297 training rows, the shared
+# grouped 5-fold CV, url_engineered, FULL_PARAM_GRID, 300 trees, same one-SE rule;
+# 6 candidates, 30 forest fits, 4.6 min. Mean CV F1 (std), leaves per tree:
+#   depth 20,   max_features 0.5:  0.99505 (0.00022), 1,335  <- best and chosen (unchanged)
+#   depth 30,   max_features 0.5:  0.99458 (0.00030), 1,557
+#   depth None, max_features 0.5:  0.99447 (0.00034), 1,566
+#   depth 30,   sqrt:              0.99437 (0.00033), 2,592
+#   depth 20,   sqrt:              0.99430 (0.00067), 1,907
+#   depth None, sqrt:              0.99408 (0.00021), 2,652
+# No other candidate is within 1 SE (0.00011) of the best, so BEST_PARAMS is unchanged.
 BEST_PARAMS = {
     "n_estimators": SUBSET_N_ESTIMATORS,
     "max_depth": 20,
@@ -65,7 +89,8 @@ BEST_PARAMS = {
 TUNING_NOTE = (
     "Bounded grouped 5-fold CV on a 50,000-row group-preserving training subset, url_engineered, "
     "one-SE rule on leaves per tree: depth 20, leaf 1, max_features 0.5, 300 trees, "
-    "subset CV F1 = 0.99119 (std 0.00181)."
+    "subset CV F1 = 0.99119 (std 0.00181). Confirmed on the full training split "
+    "(rf_full, 6 candidates): best and chosen, CV F1 = 0.99505 (std 0.00022)."
 )
 
 
