@@ -1,0 +1,103 @@
+"""URL feature extractor: reproduces the PhiUSIIL URL features from a raw URL string."""
+import unittest
+
+import pandas as pd
+
+from src import url_extractor as ux
+
+# Expected values copied from rows of the raw PhiUSIIL dataset (rows whose
+# URLLength is len(URL) - 1, the rule the extractor always applies).
+UNI_MAINZ = {
+    "URLLength": 23, "DomainLength": 16, "IsDomainIP": 0, "NoOfSubDomain": 1, "TLDLength": 2,
+    "CharContinuationRate": 0.666667, "HasObfuscation": 0, "NoOfObfuscatedChar": 0, "ObfuscationRatio": 0.0,
+    "NoOfLettersInURL": 9, "LetterRatioInURL": 0.391, "NoOfDegitsInURL": 0, "DegitRatioInURL": 0.0,
+    "NoOfEqualsInURL": 0, "NoOfQMarkInURL": 0, "NoOfAmpersandInURL": 0, "NoOfOtherSpecialCharsInURL": 2,
+    "SpacialCharRatioInURL": 0.087,
+}
+ETHEREUM = {
+    "URLLength": 22, "DomainLength": 16, "IsDomainIP": 0, "NoOfSubDomain": 0, "TLDLength": 3,
+    "CharContinuationRate": 0.75, "NoOfLettersInURL": 13, "LetterRatioInURL": 0.591,
+    "NoOfOtherSpecialCharsInURL": 2, "SpacialCharRatioInURL": 0.091,
+}
+IP_HOST = {
+    "URLLength": 20, "DomainLength": 13, "IsDomainIP": 1, "NoOfSubDomain": 2, "TLDLength": 3,
+    "CharContinuationRate": 0.444444, "NoOfLettersInURL": 0, "NoOfDegitsInURL": 10, "DegitRatioInURL": 0.5,
+    "NoOfOtherSpecialCharsInURL": 3, "SpacialCharRatioInURL": 0.15,
+}
+
+TABLES = ux.Tables(tld={"de": 0.4, "com": 0.5, "123": 0.01}, char={c: 0.05 for c in "abcdefghijklmnopqrstuvwxyz0123456789"})
+
+
+class ExtractTest(unittest.TestCase):
+    def assertFeatures(self, url, expected):
+        got = ux.extract(url, TABLES)
+        for name, value in expected.items():
+            self.assertAlmostEqual(got[name], value, places=5, msg=name)
+
+    def test_dataset_rows(self):
+        self.assertFeatures("https://www.uni-mainz.de", UNI_MAINZ)
+        self.assertFeatures("http://ethereum-uma.com", ETHEREUM)
+
+    def test_ip_host(self):
+        self.assertFeatures("http://198.98.58.123/", IP_HOST)
+        self.assertEqual(ux.extract("http://198.98.58.123/", TABLES)["TLDLegitimateProb"], 0.01)
+
+    def test_obfuscation_counts_percent_bytes(self):
+        got = ux.extract("https://a.com/x%20y%2Fz?q=1&r=2", TABLES)
+        self.assertEqual(got["NoOfObfuscatedChar"], 2)
+        self.assertEqual(got["HasObfuscation"], 1)
+        self.assertEqual(got["NoOfEqualsInURL"], 2)
+        self.assertEqual(got["NoOfQMarkInURL"], 1)
+        self.assertEqual(got["NoOfAmpersandInURL"], 1)
+        self.assertAlmostEqual(got["ObfuscationRatio"], round(2 / got["URLLength"], 3))
+
+    def test_tld_lookup_and_char_prob(self):
+        got = ux.extract("https://www.uni-mainz.de", TABLES)
+        self.assertEqual(got["TLDLegitimateProb"], 0.4)
+        self.assertAlmostEqual(got["URLCharProb"], 0.05)
+
+    def test_unseen_tld_uses_fallback(self):
+        got = ux.extract("https://example.zzz", TABLES)
+        self.assertEqual(got["TLDLegitimateProb"], ux.unseen_tld_prob(TABLES))
+        self.assertEqual(ux.unseen_tld_prob(TABLES), 0.01)
+
+    def test_no_scheme(self):
+        got = ux.extract("github.com/user/repo", TABLES)
+        self.assertEqual(got["DomainLength"], len("github.com"))
+        self.assertEqual(got["URLLength"], len("github.com/user/repo") - 1)
+        self.assertEqual(got["url_path_depth"], 2)
+
+    def test_whitespace_stripped(self):
+        self.assertEqual(ux.extract("  https://www.uni-mainz.de \n", TABLES),
+                         ux.extract("https://www.uni-mainz.de", TABLES))
+
+    def test_engineered_features_reused(self):
+        got = ux.extract("https://a.com/abc/de//f/?x=1&y=2", TABLES)
+        self.assertEqual((got["url_path_depth"], got["url_longest_path_segment"], got["url_query_field_count"]),
+                         (3, 3, 2))
+
+    def test_extract_frame_column_order(self):
+        cols = ["URLCharProb", "URLLength", "url_path_depth"]
+        frame = ux.extract_frame(["https://a.com", "b.org/x"], TABLES, cols)
+        self.assertEqual(list(frame.columns), cols)
+        self.assertEqual(len(frame), 2)
+
+    def test_extract_covers_primary_features(self):
+        self.assertEqual(set(ux.extract("https://a.com", TABLES)), set(ux.FEATURES))
+
+
+class BuildTablesTest(unittest.TestCase):
+    def test_tld_table_and_char_fit(self):
+        raw = pd.DataFrame({
+            "URL": ["https://www.aa.com", "https://www.bb.org", "https://www.ab.com"],
+            "TLD": ["com", "org", "com"],
+            "TLDLegitimateProb": [0.5, 0.1, 0.5],
+            "URLCharProb": [0.02, 0.04, 0.03],
+        })
+        tables = ux.build_tables(raw)
+        self.assertEqual(tables.tld, {"com": 0.5, "org": 0.1})
+        self.assertAlmostEqual(ux.extract("https://www.aa.com", tables)["URLCharProb"], 0.02, places=6)
+
+
+if __name__ == "__main__":
+    unittest.main()
