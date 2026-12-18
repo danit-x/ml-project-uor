@@ -133,3 +133,39 @@ class MatchReportTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ScoreAnyUrlTest(unittest.TestCase):
+    """demo.score_any_url: dataset rows keep their values, new URLs go through the extractor."""
+
+    @classmethod
+    def setUpClass(cls):
+        from sklearn.ensemble import RandomForestClassifier
+        cls.cols = ["URLLength", "NoOfDegitsInURL", "url_path_depth"]
+        cls.df = pd.DataFrame({
+            "URL": ["https://www.a.com", "http://b1.com/x/y", "https://www.c.org", "http://d22.net/p"],
+            "URLLength": [16, 16, 16, 15], "NoOfDegitsInURL": [0, 1, 0, 2], "url_path_depth": [0, 2, 0, 1],
+        })
+        cls.model = RandomForestClassifier(n_estimators=5, random_state=0).fit(cls.df[cls.cols], [0, 1, 0, 1])
+        cls.test_idx = pd.Index([2, 3])
+
+    def score(self, url):
+        import demo
+        return demo.score_any_url(url, self.df, self.test_idx, self.cols, self.model, TABLES)
+
+    def test_held_out_url_uses_dataset_row(self):
+        row, _, source = self.score("http://d22.net/p")
+        self.assertEqual(source, "held-out")
+        self.assertEqual(row.index[0], 3)
+
+    def test_training_url_is_labelled(self):
+        row, _, source = self.score("https://www.a.com")
+        self.assertEqual(source, "training")
+        self.assertEqual(row.index[0], 0)
+
+    def test_new_url_is_extracted(self):
+        row, score, source = self.score("  https://github.com/user/repo ")
+        self.assertEqual(source, "outside")
+        self.assertEqual(list(row.columns), self.cols)
+        self.assertEqual(row.iloc[0]["url_path_depth"], 2)
+        self.assertTrue(0.0 <= score <= 1.0)
