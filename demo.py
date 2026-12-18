@@ -1,19 +1,20 @@
 """Demonstration: risk score, risk band and explanation for held-out test URLs.
 
     python demo.py                       # three examples from the held-out test set
-    python demo.py --url "<test URL>"    # one URL, which must be a held-out test URL
+    python demo.py --url "<any URL>"     # one URL: a held-out test URL, or any new URL
     python demo.py --n 5 --top 5         # more examples / more features per URL
 
 Needs the models written by `python main.py` (saved_models/, see manifest.json).
 The demo uses the same data, cleaning, URL groups and group-aware split as
 main.py, so the URLs shown were never used to fit, tune or calibrate a model.
 
-Scope (deliberately narrow): only URLs from the PhiUSIIL held-out test rows are
-scored. Several model inputs (for example TLDLegitimateProb and URLCharProb)
-were computed by the dataset authors' feature extractor, which is not part of
-this project, so the demo cannot score an arbitrary new URL, and the scores say
-nothing about URLs collected in a different way (see the format-bias notes in
-reports/format_baseline.csv and reports/format_controlled.csv).
+Scope: held-out PhiUSIIL test URLs use the dataset's own feature values. Any
+other URL is scored from features computed by src/url_extractor.py, which
+reproduces the dataset authors' extractor (match rates in
+reports/url_extractor_match.csv). Such scores are labelled: every legitimate
+training URL is a bare https://www.<domain> homepage, so the model mostly
+measures that format, and the scores say nothing reliable about URLs collected
+in a different way (see reports/format_baseline.csv and format_controlled.csv).
 
 Output per URL: calibrated Random Forest risk score (0-1), risk band
 (risk.LOW_MAX / risk.HIGH_MIN), predicted class, true label, and the top SHAP
@@ -26,9 +27,10 @@ import sys
 import joblib
 import pandas as pd
 
-from src import config, data, explain, features, risk
+from src import config, data, explain, features, risk, url_extractor
 
 PRIMARY = features.PRIMARY_FEATURE_SET
+OUTSIDE_NOTE = "outside the dataset: score reflects the training data's URL format"
 
 
 def load_models():
@@ -69,6 +71,42 @@ def pick_examples(df, test_idx, scores, n):
     return chosen[:n]
 
 
+def score_any_url(url, df, test_idx, cols, calibrated, tables):
+    """(feature row, risk score, source) for any URL.
+
+    source is "held-out" (a held-out test row: the dataset's own feature values),
+    "training" (a dataset row used to fit the models: dataset values, shown for
+    reference only) or "outside" (not in the dataset: features from url_extractor).
+    """
+    url = url_extractor.normalize(url)
+    hits = df.index[df["URL"] == url]
+    if len(hits):
+        idx = hits[0]
+        row = df.loc[[idx], cols]
+        source = "held-out" if idx in set(test_idx) else "training"
+    else:
+        row = url_extractor.extract_frame([url], tables, cols)
+        source = "outside"
+    return row, float(risk.risk_score(calibrated, row)[0]), source
+
+
+def show_extracted(url, row, source, label, forest_model, score, top):
+    """Print a URL scored outside the held-out rows, with its label."""
+    table = explain.explain_one(forest_model, row, score, top=top)
+    predicted = "phishing" if score >= 0.5 else "legitimate"
+    print(f"\nURL: {url}")
+    print(f"  risk score {score:.3f}  ->  band {table.attrs['risk_level']}  |  predicted {predicted}  "
+          f"|  true label {label}")
+    if source == "training":
+        print("  NOTE: this URL was used for training, so its score is not an evaluation result.")
+    else:
+        print(f"  NOTE: {OUTSIDE_NOTE}.")
+    print(f"  bare https://www homepage (the dataset's legitimate-URL format): "
+          f"{bool(data.bare_homepage_mask(pd.Series([url])).iloc[0])}")
+    print("  top contributions (SHAP, phishing probability units; + pushes towards phishing):")
+    print(table.round(4).to_string(index=False))
+
+
 def show(df, idx, cols, forest_model, score, top):
     url = df.loc[idx, "URL"]
     truth = "phishing" if data.get_target(df).loc[idx] == 1 else "legitimate"
@@ -96,11 +134,22 @@ def main(url=None, n=3, top=3):
     df, test_idx = test_rows(manifest)
     cols = manifest["feature_sets"][PRIMARY]
     if url is not None:
-        hits = df.index[df["URL"] == url]
-        if len(hits) == 0 or hits[0] not in set(test_idx):
-            sys.exit("This URL is not a held-out PhiUSIIL test URL. The demo only scores held-out "
-                     "test URLs (see the module docstring for why arbitrary URLs are not supported).")
-        rows = [hits[0]]
+        try:
+            scored_as = url_extractor.normalize(url)
+        except ValueError as err:
+            sys.exit(f"Cannot score this input: {err}")
+        if scored_as != str(url).strip():
+            print(f"Scored as {scored_as} (the dataset's URLs are lowercase and start with a scheme).")
+        tables = url_extractor.build_tables(df)
+        row, score, source = score_any_url(url, df, test_idx, cols, calibrated, tables)
+        if source == "held-out":
+            show(df, row.index[0], cols, forest_model, score, top)
+            return
+        label = "unknown"
+        if source == "training":
+            label = "phishing" if data.get_target(df).loc[row.index[0]] == 1 else "legitimate"
+        show_extracted(scored_as, row, source, label, forest_model, score, top)
+        return
     else:
         scores_all = risk.risk_score(calibrated, df.loc[test_idx, cols])
         rows = pick_examples(df, test_idx, scores_all, n)
@@ -111,7 +160,7 @@ def main(url=None, n=3, top=3):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--url", default=None, help="a held-out test URL to explain")
+    parser.add_argument("--url", default=None, help="a URL to score and explain (held-out test URL or any new URL)")
     parser.add_argument("--n", type=int, default=3, help="number of example URLs (default 3)")
     parser.add_argument("--top", type=int, default=3, help="features listed per URL (default 3)")
     args = parser.parse_args()

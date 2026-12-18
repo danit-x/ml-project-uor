@@ -82,14 +82,21 @@ not as a better detector.
 
 - Collection bias (section 3) is the main limitation. No claim of real-world accuracy is made.
 - One dataset from one collection period.
-- URLs are grouped by near-duplicate, not by domain, so a domain can appear in both train and test.
+- URLs are grouped by near-duplicate, not by domain, so a domain can appear in both train and test: 3,070 of
+  47,073 test rows (6.5 %) share an exact hostname with a training URL (`reports/member4/split_overlap.csv`). The
+  group kept this split for the final report (decision of 2026-12-18).
 - Random Forest was tuned on a 50,000-row training subset.
 - Logistic Regression's `C` = 1000 is at the edge of the searched range.
 - The calibrated score is explained by the uncalibrated forest's SHAP values, which is an approximation.
-- The demo scores only held-out dataset URLs: some inputs come from the dataset authors' feature extractor.
+- The dataset's URL features come from the authors' own extractor, which is not published. `src/url_extractor.py`
+  reproduces it so `demo.py --url` can score any URL. With each row's own trimming rule its formulas match the
+  dataset on 98.6 % to 100 % of rows per feature (`reports/url_extractor_match.csv`). Without that rule (for new
+  URLs, where it is unknown) `URLLength` matches 79.4 %. Because of the collection bias above, ordinary legitimate
+  links such as `https://github.com/user/repo` or `google.com` score High: those scores describe the training data's
+  URL format, not real risk, and the demo labels them so.
 
 ## 6. Future work
 
 1. Evaluate the frozen models on an independently collected dataset with legitimate deep links.
-2. Reproduce the feature extractor so that new URLs can be scored.
+2. Retrain with legitimate URLs that are not bare homepages, now that new URLs can be scored (`src/url_extractor.py`).
 3. Use domain-grouped splitting.
