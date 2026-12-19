@@ -1,0 +1,170 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[a4paper,margin=1.8cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{mathptmx}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage[font=small,labelfont=bf,skip=3pt]{caption}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage{float}
+
+\setlist{nosep,leftmargin=*}
+\setlength{\parskip}{3pt}
+\setlength{\parindent}{0pt}
+\setlength{\emergencystretch}{3em}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\sect}[1]{\vspace{4pt}{\large\bfseries #1}\par\vspace{2pt}}
+\graphicspath{{../../reports/figures/}}
+
+\begin{document}
+
+\begin{center}
+{\LARGE\bfseries URLSentra: Explainable Machine Learning for Phishing URL Risk Scoring}\\[3pt]
+{\large Results and Discussion Report}\\[3pt]
+EC5203 Machine Learning \;\textbullet\; Group 42 \;\textbullet\; Faculty of Engineering, University of Ruhuna\\[2pt]
+\small Madushanka D.M.C (data, Logistic Regression) \;\textbullet\; Madushan S.C (features, Decision Tree) \;\textbullet\;
+Dharmasiri S.O.R (evaluation, SVM) \;\textbullet\; Thanthrige D.P (Random Forest, risk score, SHAP)
+\end{center}
+
+\sect{1. Methodology}
+We used the PhiUSIIL Phishing URL Dataset (UCI \#967) \cite{prasad2024}. It has 235,795 URLs and 56 columns. Our system
+has three goals: (1) decide if a URL is phishing or legitimate, (2) give a risk score from 0 to 1 with Low, Medium and
+High bands, and (3) show which features caused the score. We took care that no test information leaks into training.
+\begin{enumerate}
+\item \textbf{Cleaning.} We removed 425 repeated URLs, leaving 235,370 rows. There were no missing values. In the raw
+file 0 means phishing, so we flipped the label: now 1 = phishing.
+\item \textbf{Fair split.} Some URLs are almost the same (for example, with and without \texttt{www}). We put these in
+one group (231,779 groups), so the same URL can never be in both training and test. We used 188,297 rows for
+training and 47,073 rows for testing.
+\item \textbf{Features.} Our main set, \texttt{url\_engineered}, has 23 features taken from the URL text only (20 from
+the dataset and 3 we built, such as path depth). We removed \texttt{URLSimilarityIndex}, because on its own it almost
+gives the answer (ROC-AUC 0.9961). HTTPS and web-page features are used only in an extra set (\texttt{extended}).
+\item \textbf{Models.} We trained Logistic Regression (LR), a Decision Tree (DT) and a Random Forest (RF). All three
+were tuned with the same grouped 5-fold cross-validation on training rows only. When settings scored almost the same, we
+chose the simplest one. A linear SVM was added as an extra model. The test set was used only once, at the end.
+\item \textbf{Risk score and explanation.} We calibrated the RF so that its score works like a real probability, and
+split it into Low ($<0.30$), Medium and High ($\ge0.70$). We used SHAP to explain each score.
+\end{enumerate}
+
+\sect{2. Results}
+\begin{table}[H]
+\centering\small
+\caption{Held-out test results (47,073 rows, \texttt{url\_engineered}). CV F1 = mean of 5 grouped training folds.}
+\label{tab:results}
+\begin{tabular}{lccccccc}
+\toprule
+Model & CV F1 & Precision & Recall & F1 & ROC-AUC & FP / FN & Brier\\
+\midrule
+Logistic Regression ($C=1000$) & 0.9967 & 0.9999 & 0.9946 & \textbf{0.9973} & 0.9985 & 2 / 108 & 0.0022\\
+Random Forest (300 trees, depth 20) & 0.9950 & 0.9963 & 0.9938 & 0.9950 & \textbf{0.9988} & 75 / 125 & 0.0044\\
+Decision Tree (depth 20) & 0.9905 & 0.9933 & 0.9902 & 0.9917 & 0.9920 & 135 / 197 & 0.0070\\
+Linear SVM ($C=100$, supplementary) & 0.9970 & 0.9996 & 0.9925 & 0.9961 & 0.9983 & 7 / 150 & 0.0029\\
+\midrule
+Format rule (no learning) & 0.9948 & 1.0000 & 0.9896 & 0.9948 & -- & 0 / 209 & --\\
+\bottomrule
+\end{tabular}
+\end{table}
+\vspace{-4pt}
+\begin{itemize}
+\item \textbf{Best model.} LR has the best test F1 (0.9973) and only 2 false alarms out of 26,969 legitimate URLs. RF
+has the best ROC-AUC (0.9988), but it is only 0.0003 higher than LR on one test split, so this is not a proven
+difference. The Decision Tree is the weakest.
+\item \textbf{New features did not help.} For example, LR scored 0.9974 without them and 0.9973 with them. The
+\texttt{extended} set (with web-page features) scores 0.999 or more, but we think this comes from how the data was
+collected, not from a better model.
+\item \textbf{Risk score.} Of three calibration methods, isotonic gave the smallest error (Brier score 0.00360, against
+0.00367 for sigmoid and 0.00442 with no calibration). On the test set it lowered the RF Brier score from 0.0044 to
+0.00372. The Low band has 26,983 URLs, but 118 of them are phishing. Medium has 121 URLs (about half phishing) and High
+has 19,969 URLs (99.77\,\% phishing). The 0.30 and 0.70 limits were fixed by us, not optimised, so ``Low'' does not mean
+``safe''.
+\item \textbf{Explanations.} SHAP shows that the most important features describe the mix of characters in the URL:
+\texttt{LetterRatioInURL}, \texttt{SpacialCharRatioInURL}, \texttt{NoOfOtherSpecialCharsInURL} and \texttt{DomainLength}.
+\end{itemize}
+
+\sect{3. Discussion}
+\textbf{Why are the scores so high?} In this dataset, every legitimate URL is a plain homepage such as
+\texttt{https://www.<domain>}, but only about 1\,\% of phishing URLs look like that. So a simple rule with no learning,
+``if it is not a plain homepage, it is phishing'', already gets F1 0.9948. Our models are only 0.0002 to 0.0025 better
+than this rule, and the Decision Tree is worse. There are 209 phishing test URLs that look like plain homepages. The rule
+finds none of them, while LR, DT and RF find 102, 106 and 104. So the models learn a little more than the URL shape,
+but still miss about half of these hard cases. SHAP agrees that the models mainly use the shape of the URL. For this
+reason, we do \emph{not} claim that these scores will hold on real-world URLs.
+
+\textbf{Comparison with other work (Table~\ref{tab:compare}).} Our scores are higher than most earlier URL-only studies
+\cite{sahingoz2019,aljofey2020,hannousse2021}, but they used different datasets, so the numbers cannot be compared
+directly. Prasad and Chandra \cite{prasad2024} report about 99\,\% accuracy on the same dataset, but they used
+\texttt{URLSimilarityIndex} and web-page features, which we removed. Mia et al.\ \cite{mia2024} found that a model
+trained on one phishing dataset dropped to 51--59\,\% accuracy on another dataset, and that SHAP results also changed.
+This supports our careful reading of the results. Compared with most earlier work, we added a fair grouped split, a
+no-learning baseline rule, a calibrated risk score and SHAP explanations.
+
+\textbf{Limitations and future work.} We used only one dataset, and it has a collection bias. It has no legitimate
+deep links (such as \texttt{bank.com/login}), so we cannot measure false alarms on them. 6.5\,\% of test URLs share a
+website name with a training URL. We used one test split, with no confidence intervals. SHAP explains the forest before
+calibration, so it is only an approximate explanation of the final score. Next, we want to test on a new dataset with
+legitimate deep links, split the data by website, and check the risk bands again.
+
+\begin{table}[H]
+\centering\scriptsize
+\caption{Comparison with existing approaches. The proposed method is in the last row.}
+\label{tab:compare}
+\begin{tabularx}{\textwidth}{@{}P{1.45cm}P{2.1cm}P{1.95cm}YP{1.55cm}P{2.5cm}P{2.3cm}@{}}
+\toprule
+Ref. & Dataset & Samples & Techniques / methods & Metrics & Results & Other details\\
+\midrule
+\cite{sahingoz2019} Sahingoz et al., 2019 & Own dataset (Yandex legitimate, PhishTank phishing) & 73,575 URLs (36,400 legit., 37,175 phish.) &
+Seven classifiers (incl.\ Random Forest) on NLP-based URL features & Accuracy & RF with NLP features: 97.98\,\% accuracy &
+Real-time, language-independent, no third-party services\\
+\addlinespace
+\cite{aljofey2020} Aljofey et al., 2020 & Own D1 (Alexa, OpenPhish, PhishTank, others) + 3 benchmark sets & 318,642 URLs (157,626 legit., 161,016 phish.) &
+Character-level CNN on the raw URL; compared with NB, LR, RF, XGBoost and deep models & Accuracy, precision, recall, F1, AUC &
+95.02\,\% accuracy on D1; 98.58, 95.46, 95.22\,\% on benchmarks & URL only; 0.47\,ms per URL\\
+\addlinespace
+\cite{hannousse2021} Hannousse \& Yahiouche, 2021 & Own benchmark dataset (Mendeley) & 11,430 URLs, balanced; 87 features &
+Classic ML classifiers; URL, content and external-service features; filter-based feature selection & Accuracy &
+Random Forest best: 96.61\,\% (hybrid features); 96.83\,\% after feature selection & Reproducible scheme for building datasets\\
+\addlinespace
+\cite{prasad2024} Prasad \& Chandra, 2024 & PhiUSIIL (UCI \#967) & 235,795 URLs (134,850 legit., 100,945 phish.); 54 features &
+URL similarity index; incremental learning; URL and page-source features & Accuracy &
+99.24\,\% (fully incremental); 99.79\,\% (pre-training) & Same dataset as ours; uses \texttt{URLSimilarityIndex} and page features\\
+\addlinespace
+\cite{mia2024} Mia et al., 2024 & D1 (Vrban\v{c}i\v{c} et al.), D2 (Kaggle), merged set & 88,647 and 19,431 URLs &
+LR, DT, RF, NB, GBM, XGBoost, EBM, SVM; SHAP (TreeExplainer) & Accuracy, precision, recall, F1 &
+XGBoost best: 97.1\,\% (D1), 99.0\,\% (D2); cross-dataset 51\,\% and 59\,\% & SHAP contributions change across datasets\\
+\midrule
+\textbf{Proposed (URLSentra)} & \textbf{PhiUSIIL (UCI \#967)} & \textbf{235,370 after cleaning; 188,297 train / 47,073 test} &
+\textbf{23 URL-only features (no \texttt{URLSimilarityIndex}); LR, DT, RF (+ linear SVM); URL-grouped split and 5-fold CV;
+isotonic-calibrated RF risk score; SHAP} & \textbf{Precision, recall, F1, ROC-AUC, FP/FN, Brier} &
+\textbf{Test F1: LR 0.9973, RF 0.9950 (AUC 0.9988), DT 0.9917; RF Brier 0.00372} &
+\textbf{A simple no-learning rule gets F1 0.9948, so high scores come mostly from the dataset format}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{member4_four_model_comparison.png}
+\caption{Four models on \texttt{url\_engineered}: grouped training CV F1, held-out test F1 and test ROC-AUC. The dashed line is the no-learning format rule.}
+\end{figure}
+\vspace{-6pt}
+\begingroup\small
+\begin{thebibliography}{9}\setlength{\itemsep}{0pt}
+\bibitem{sahingoz2019} O.\,K. Sahingoz, E. Buber, O. Demir, B. Diri, ``Machine learning based phishing detection from URLs,''
+\emph{Expert Systems with Applications}, vol.~117, pp.~345--357, 2019, doi:10.1016/j.eswa.2018.09.029.
+\bibitem{aljofey2020} A. Aljofey, Q. Jiang, Q. Qu, M. Huang, J.-P. Niyigena, ``An effective phishing detection model based on
+character level convolutional neural network from URL,'' \emph{Electronics}, vol.~9, no.~9, 1514, 2020, doi:10.3390/electronics9091514.
+\bibitem{hannousse2021} A. Hannousse, S. Yahiouche, ``Towards benchmark datasets for machine learning based website phishing
+detection: An experimental study,'' \emph{Engineering Applications of Artificial Intelligence}, vol.~104, 104347, 2021, doi:10.1016/j.engappai.2021.104347.
+\bibitem{prasad2024} A. Prasad, S. Chandra, ``PhiUSIIL: A diverse security profile empowered phishing URL detection framework
+based on similarity index and incremental learning,'' \emph{Computers \& Security}, vol.~136, 103545, 2024, doi:10.1016/j.cose.2023.103545.
+\bibitem{mia2024} M. Mia, D. Derakhshan, M.\,M.\,A. Pritom, ``Can features for phishing URL detection be trusted across diverse
+datasets? A case study with explainable AI,'' arXiv:2411.09813, 2024.
+\end{thebibliography}
+\endgroup
+
+\end{document}
